@@ -1,0 +1,20 @@
+services:
+  mysql:
+    image: mysql:8.4.13
+    container_name: popupdrop-mysql
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_DATABASE: popupdrop
+      MYSQL_USER: popupdrop
+      MYSQL_PASSWORD: popupdrop1234
+      MYSQL_ROOT_PASSWORD: rootpassword
+      TZ: Asia/Seoul
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+
+volumes:
+  mysql_data:
