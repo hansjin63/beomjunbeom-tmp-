@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: popupdrop
+  datasource:
+    url: jdbc:mysql://localhost:3306/popupdrop?serverTimezone=Asia/Seoul&characterEncoding=UTF-8
+    username: ${DB_USERNAME:popupdrop}
+    password: ${DB_PASSWORD:popupdrop1234}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+
+popupdrop:
+  entry:
+    max-capacity: 10
