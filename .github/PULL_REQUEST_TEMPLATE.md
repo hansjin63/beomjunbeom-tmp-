@@ -1,3 +1,4 @@
+<!-- PR 제목 규칙: feat/fix/refactor/test: 달라진 동작 (#이슈번호) | docs/chore: 달라진 동작 (이슈번호 선택) -->
 ## 🔗 관련 이슈
 <!-- 머지 시 이슈를 자동으로 닫으려면 Closes #이슈번호 -->
 Closes #
