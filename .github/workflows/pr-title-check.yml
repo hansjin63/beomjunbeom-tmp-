@@ -12,18 +12,20 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          if echo "$PR_TITLE" | grep -qE '^((feat|fix|refactor|test): [^ ].* \(#[0-9]+\)|(docs|chore): [^ ].*)$'; then
+          if echo "$PR_TITLE" | grep -qE '^((feat|fix|refactor|test): [^ ].* \(#[0-9]+\)|(docs|chore|style): [^ ].*)$'; then
             echo "✅ PR 제목 형식이 올바릅니다: $PR_TITLE"
             exit 0
           else
             echo "❌ PR 제목 형식이 규칙에 맞지 않습니다: $PR_TITLE"
             echo ""
             echo "👉 올바른 PR 제목 형식:"
-            echo "   - feat / fix / refactor / test: 달라진 동작 (#이슈번호)   [이슈번호 필수]"
-            echo "   - docs / chore: 달라진 동작  또는  달라진 동작 (#이슈번호) [이슈번호 선택]"
+            echo "   - feat / fix / refactor / test: 달라진 동작 (#이슈번호)        [이슈번호 필수]"
+            echo "   - docs / chore / style: 달라진 동작  또는  달라진 동작 (#이슈번호) [이슈번호 선택]"
+            echo "     (style은 로직 변경 없는 코드 포매팅·공백·import 정렬 전용)"
             echo ""
             echo "📌 예시:"
             echo "   - feat: 전역 예외 처리 및 공통 ErrorCode 구현 (#2)"
             echo "   - chore: AGENTS.md 및 PR 제목 자동 검증 추가"
+            echo "   - style: 네이버 코드 컨벤션 포매팅 일괄 적용"
             exit 1
           fi
