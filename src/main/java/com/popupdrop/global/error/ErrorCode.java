@@ -1,21 +1,22 @@
 package com.popupdrop.global.error;
 
-import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 
-//접두사 규칙 C=공통, M=회원, P=팝업/상품, E=입장, O=주문
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+
+// 접두사 규칙 C=공통, M=회원, P=팝업/상품, E=입장, O=주문
 @Getter
 @RequiredArgsConstructor
 public enum ErrorCode {
-    INVALID_INPUT(HttpStatus.BAD_REQUEST, "C001", "입력값이 올바르지 않습니다"),
-    UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "C002", "로그인이 필요합니다"),
-    FORBIDDEN(HttpStatus.FORBIDDEN, "C003", "접근 권한이 없습니다"),
-    NOT_FOUND(HttpStatus.NOT_FOUND, "C004", "요청한 리소스를 찾을 수 없습니다"),
-    CONFLICT(HttpStatus.CONFLICT, "C005", "요청이 현재 상태와 충돌합니다"),
-    INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "C006", "서버 내부 오류가 발생했습니다");
+	INVALID_INPUT(HttpStatus.BAD_REQUEST, "C001", "입력값이 올바르지 않습니다"),
+	UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "C002", "로그인이 필요합니다"),
+	FORBIDDEN(HttpStatus.FORBIDDEN, "C003", "접근 권한이 없습니다"),
+	NOT_FOUND(HttpStatus.NOT_FOUND, "C004", "요청한 리소스를 찾을 수 없습니다"),
+	CONFLICT(HttpStatus.CONFLICT, "C005", "요청이 현재 상태와 충돌합니다"),
+	INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "C006", "서버 내부 오류가 발생했습니다");
 
-    private final HttpStatus status;
-    private final String code;
-    private final String message;
+	private final HttpStatus status;
+	private final String code;
+	private final String message;
 }
