@@ -65,9 +65,10 @@
 
 - `main`, `develop` 직접 Push 및 `--force` Push 금지
 - 브랜치: `feature/#이슈번호-영문기능명`, `fix/#이슈번호-영문기능명`, `chore/작업명`
-- 커밋 & PR 제목 형식 (`.github/workflows/pr-title-check.yml` 자동 검증):
+- PR 제목 형식 (`.github/workflows/pr-title-check.yml` 자동 검증):
   - `feat`, `fix`, `refactor`, `test`: `<type>: 달라진 동작 (#이슈번호)` (`#이슈번호` 필수)
   - `docs`, `chore`, `style`: `<type>: 달라진 동작` (`(#이슈번호)` 선택 · `style`은 로직 변경 없는 포매팅/공백/import 정렬 전용)
+- 커밋 메시지: 위 PR 제목과 동일한 형식을 **팀 컨벤션(권장)**으로 따르며, 별도 자동 검증은 적용하지 않는다.
 - 충돌 해결: `git merge develop` 사용 (`rebase` 지양)
 - 경계 PR(공통코드, API 응답, DB 제약, 상태 전이 변경)은 PR 본문의 **경계 PR 3줄 체크** 필수
 
