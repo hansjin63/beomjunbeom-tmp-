@@ -13,8 +13,8 @@ import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 @EnableJpaAuditing(dateTimeProviderRef = "auditDateTimeProvider")
 public class JpaAuditingConfig {
 
-    @Bean
-    public DateTimeProvider auditDateTimeProvider(Clock clock) {
-        return () -> Optional.of(LocalDateTime.now(clock));
-    }
+	@Bean
+	public DateTimeProvider auditDateTimeProvider(Clock clock) {
+		return () -> Optional.of(LocalDateTime.now(clock));
+	}
 }
