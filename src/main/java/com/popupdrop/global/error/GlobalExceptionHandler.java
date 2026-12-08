@@ -1,6 +1,7 @@
 package com.popupdrop.global.error;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -19,6 +20,14 @@ public class GlobalExceptionHandler {
 		return ResponseEntity
 			.status(errorCode.getStatus())
 			.body(ErrorResponse.of(errorCode, e.getMessage()));
+	}
+
+	@ExceptionHandler(HttpMessageNotReadableException.class)
+	public ResponseEntity<ErrorResponse> handleHttpMessageNotReadableException(HttpMessageNotReadableException e) {
+		log.warn("JSON 파싱 실패: {}", e.getMessage());
+		return ResponseEntity
+			.status(ErrorCode.INVALID_INPUT.getStatus())
+			.body(ErrorResponse.of(ErrorCode.INVALID_INPUT));
 	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)

@@ -57,6 +57,17 @@ public class GlobalExceptionHandlerTest {
 	}
 
 	@Test
+	@DisplayName("잘못된 JSON 파싱시 약속된 코드와 메시지를 반환한다")
+	void wrongJSONException() throws Exception {
+		mockMvc.perform(post("/test/valid")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"name\":"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("C001"))
+			.andExpect(jsonPath("$.message").value("입력값이 올바르지 않습니다"));
+	}
+
+	@Test
 	@DisplayName("서버 내부 오류 발생시 약속된 코드와 메시지를 반환한다")
 	void handleInternalErrorException() throws Exception {
 		mockMvc.perform(get("/test/internalError"))
