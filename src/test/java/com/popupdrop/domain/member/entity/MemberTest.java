@@ -14,7 +14,7 @@ public class MemberTest {
 	void createCustomerTest() {
 
 		String name = "홍길동";
-		String email = null;
+		String email = "test@example.com";
 		String idName = "hong";
 		String passwordHash = "test-hash";
 		LocalDate birthDate = LocalDate.of(2000, 1, 1);
@@ -31,7 +31,6 @@ public class MemberTest {
 		assertThat(member.getBirthDate()).isEqualTo(birthDate);
 		assertThat(member.getPhoneNumber()).isEqualTo(phoneNumber);
 		assertThat(member.getAddress()).isEqualTo(address);
-
 	}
 
 	@Test
@@ -65,5 +64,4 @@ public class MemberTest {
 		assertThat(member.getPhoneNumber()).isNull();
 		assertThat(member.getAddress()).isNull();
 	}
-
 }

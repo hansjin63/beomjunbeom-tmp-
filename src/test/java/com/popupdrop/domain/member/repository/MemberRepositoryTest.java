@@ -49,7 +49,5 @@ public class MemberRepositoryTest {
 
 		assertThatThrownBy(() -> memberRepository.saveAndFlush(second))
 			.isInstanceOf(DataIntegrityViolationException.class);
-
 	}
-
 }
