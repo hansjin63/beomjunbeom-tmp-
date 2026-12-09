@@ -1,5 +1,7 @@
 package com.popupdrop.domain.product.entity;
 
+import com.popupdrop.global.entity.BaseTimeEntity;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -14,7 +16,7 @@ import lombok.NoArgsConstructor;
 @Table(name = "product")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class Product {
+public class Product extends BaseTimeEntity {
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -34,4 +36,18 @@ public class Product {
 
 	@Column(length = 500)
 	private String image;
+
+	public static Product create(String category, String name, int price,
+		String detail, String image) {
+		if (name == null || name.isBlank() || price < 0) {
+			throw new IllegalArgumentException();
+		}
+		Product product = new Product();
+		product.category = category;
+		product.name = name;
+		product.price = price;
+		product.detail = detail;
+		product.image = image;
+		return product;
+	}
 }
