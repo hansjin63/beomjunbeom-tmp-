@@ -1,0 +1,55 @@
+package com.popupdrop.domain.popup.entity;
+
+import static org.assertj.core.api.Assertions.*;
+
+import java.time.LocalDateTime;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+public class PopupTest {
+
+	@Test
+	@DisplayName("시작 시각이 종료 시각보다 빠르면 팝업이 생성된다")
+	void createPopupWhenStartIsBeforeEnd() {
+		LocalDateTime start = LocalDateTime.of(2026, 12, 9, 10, 0);
+		LocalDateTime end = start.plusHours(1);
+
+		Popup popup = Popup.create("test", start, end);
+
+		assertThat(popup.getName()).isEqualTo("test");
+		assertThat(popup.getStartDatetime()).isEqualTo(start);
+	}
+
+	@Test
+	@DisplayName("시작 시각과 종료 시각이 같으면 팝업이 생성되지 않는다")
+	void createFailsWhenStartEqualsEnd() {
+		LocalDateTime start = LocalDateTime.of(2026, 12, 9, 10, 0);
+
+		assertThatThrownBy(() -> Popup.create("test", start, start))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	@Test
+	@DisplayName("시작 시각이 종료 시각보다 늦으면 팝업이 생성되지 않는다")
+	void createFailsWhenStartIsAfterEnd() {
+		LocalDateTime start = LocalDateTime.of(2026, 12, 9, 10, 0);
+		LocalDateTime end = start.minusHours(1);
+
+		assertThatThrownBy(() -> Popup.create("test", start, end))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	@Test
+	@DisplayName("시작 시각이나 종료 시각이 누락되면 팝업이 생성되지 않는다")
+	void createFailsWhenStartOrEndIsNull() {
+		LocalDateTime start = LocalDateTime.of(2026, 12, 9, 10, 0);
+		LocalDateTime end = start.plusHours(1);
+
+		assertThatThrownBy(() -> Popup.create("test", null, end))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> Popup.create("test", start, null))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+}
