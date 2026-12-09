@@ -1,4 +1,4 @@
-package com.popupdrop.domain.order;
+package com.popupdrop.domain.order.entity;
 
 import java.time.LocalDateTime;
 
