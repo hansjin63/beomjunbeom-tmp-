@@ -37,6 +37,10 @@ public class Popup {
 			// 추후 BusinessException으로 변경
 			throw new IllegalArgumentException("팝업 시작 시각과 종료 시각은 필수이며 팝업 종료 시각은 시작 시각보다 늦어야 합니다.");
 		}
+		if (name == null || name.isBlank()) {
+			// 추후 BusinessException으로 변경
+			throw new IllegalArgumentException("팝업 이름은 필수입니다.");
+		}
 		Popup popup = new Popup();
 		popup.name = name;
 		popup.startDatetime = startDatetime;

@@ -19,6 +19,7 @@ public class PopupTest {
 
 		assertThat(popup.getName()).isEqualTo("test");
 		assertThat(popup.getStartDatetime()).isEqualTo(start);
+		assertThat(popup.getEndDatetime()).isEqualTo(end);
 	}
 
 	@Test
@@ -49,6 +50,20 @@ public class PopupTest {
 		assertThatThrownBy(() -> Popup.create("test", null, end))
 			.isInstanceOf(IllegalArgumentException.class);
 		assertThatThrownBy(() -> Popup.create("test", start, null))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	@Test
+	@DisplayName("팝업 이름이 누락되거나 공백이면 생성되지 않는다.")
+	void createFailsWhenNameIsBlank() {
+		LocalDateTime start = LocalDateTime.of(2026, 12, 9, 10, 0);
+		LocalDateTime end = start.plusHours(1);
+
+		assertThatThrownBy(() -> Popup.create(null, start, end))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> Popup.create("", start, end))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> Popup.create("   ", start, end))
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 
