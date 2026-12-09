@@ -2,6 +2,8 @@ package com.popupdrop.domain.popup.entity;
 
 import java.time.LocalDateTime;
 
+import com.popupdrop.global.entity.BaseTimeEntity;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -16,7 +18,7 @@ import lombok.NoArgsConstructor;
 @Table(name = "popup")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class Popup {
+public class Popup extends BaseTimeEntity {
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
