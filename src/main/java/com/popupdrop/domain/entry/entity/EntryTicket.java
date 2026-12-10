@@ -61,8 +61,9 @@ public class EntryTicket {
 		this.status = EntryStatus.ACTIVE;
 	}
 
+	//정각에도 만료포함
 	public boolean isExpired(LocalDateTime now) {
-		return this.expiresAt != null && now.isAfter(this.expiresAt);
+		return this.expiresAt != null && !now.isBefore(expiresAt);
 	}
 
 	public void finish() {
