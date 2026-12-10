@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.*;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.popupdrop.global.error.BusinessException;
+import com.popupdrop.global.error.ErrorCode;
+
 class ProductTest {
 
 	@Test
@@ -40,5 +43,13 @@ class ProductTest {
 		assertThat(product.getCategory()).isNull();
 		assertThat(product.getDetail()).isNull();
 		assertThat(product.getImage()).isNull();
+	}
+
+	@Test
+	@DisplayName("상품 가격이 음수이면 INVALID_INPUT 예외가 발생한다")
+	void createFailsWhenPriceIsNegative() {
+		assertThatThrownBy(() -> Product.create("문구", "스티커", -1, null, null))
+			.isInstanceOfSatisfying(BusinessException.class, e ->
+				assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
 	}
 }
