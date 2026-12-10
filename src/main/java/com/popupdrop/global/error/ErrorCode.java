@@ -14,7 +14,10 @@ public enum ErrorCode {
 	FORBIDDEN(HttpStatus.FORBIDDEN, "C003", "접근 권한이 없습니다"),
 	NOT_FOUND(HttpStatus.NOT_FOUND, "C004", "요청한 리소스를 찾을 수 없습니다"),
 	CONFLICT(HttpStatus.CONFLICT, "C005", "요청이 현재 상태와 충돌합니다"),
-	INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "C006", "서버 내부 오류가 발생했습니다");
+	INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "C006", "서버 내부 오류가 발생했습니다"),
+	TICKET_NOT_FOUND(HttpStatus.NOT_FOUND, "E001", "유효한 입장권이 없습니다"),
+	TICKET_NOT_ACTIVE(HttpStatus.FORBIDDEN, "E002", "입장권이 활성화되지 않았습니다"),
+	TICKET_EXPIRED(HttpStatus.FORBIDDEN, "E003", "입장권의 유효기간이 만료되었습니다");
 
 	private final HttpStatus status;
 	private final String code;
