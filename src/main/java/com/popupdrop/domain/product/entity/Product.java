@@ -37,8 +37,7 @@ public class Product extends BaseTimeEntity {
 	@Column(length = 500)
 	private String image;
 
-	public static Product create(String category, String name, int price,
-		String detail, String image) {
+	public static Product create(String category, String name, int price, String detail, String image) {
 		if (name == null || name.isBlank() || price < 0) {
 			throw new IllegalArgumentException();
 		}
