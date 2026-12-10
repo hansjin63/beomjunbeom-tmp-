@@ -44,6 +44,14 @@ public class MemberTest {
 	}
 
 	@Test
+	@DisplayName("관리자 회원 생성 시 기본 권한은 ADMIN이다")
+	void createAdminTest() {
+		Member member = Member.createAdmin("관리자", "admin@example.com", "admin", "admin-hash");
+
+		assertThat(member.getRole()).isEqualTo(MemberRole.ADMIN);
+	}
+
+	@Test
 	@DisplayName("회원 생성 직후 ID는 null이다")
 	void idBeforeSaveTest() {
 

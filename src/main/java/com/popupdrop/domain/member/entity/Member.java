@@ -67,4 +67,13 @@ public class Member extends BaseTimeEntity {
 		member.address = address;
 		return member;
 	}
+
+	public static Member createAdmin(String name, String email, String idName, String passwordHash) {
+		Member member = createCustomer(name, email, idName, passwordHash,
+			null, null, null);
+
+		member.role = MemberRole.ADMIN;
+
+		return member;
+	}
 }
