@@ -26,7 +26,10 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.Table;
 
-@DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=none")
+@DataJpaTest(properties = {
+	"spring.jpa.hibernate.ddl-auto=none",
+	"spring.data.jpa.repositories.enabled=false"
+})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ContextConfiguration(classes = PopupdropApplication.class)
 @EntityScan(basePackageClasses = JpaAuditingIntegrationTest.class)
