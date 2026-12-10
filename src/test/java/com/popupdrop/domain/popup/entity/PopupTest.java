@@ -2,7 +2,10 @@ package com.popupdrop.domain.popup.entity;
 
 import static org.assertj.core.api.Assertions.*;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -77,4 +80,32 @@ public class PopupTest {
 				assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
 	}
 
+	@Test
+	@DisplayName("팝업 종료 전에는 판매 가능하지만 종료 정각에 판매가 종료된다")
+	void closedAtEndTime() {
+		LocalDateTime start = LocalDateTime.of(2026, 12, 9, 10, 0);
+		LocalDateTime end = start.plusHours(1);
+		Popup popup = Popup.create("test", start, end);
+
+		Clock atEnd = Clock.fixed(end.toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
+		Clock beforeEnd = Clock.offset(atEnd, Duration.ofSeconds(-1));
+
+		assertThat(popup.isOpen(beforeEnd)).isTrue();
+		assertThat(popup.isOpen(atEnd)).isFalse();
+	}
+
+	@Test
+	@DisplayName("팝업 시작 전에는 판매하지 않다가 정각에 판매가 시작된다")
+	void openAtStartTime() {
+		LocalDateTime start = LocalDateTime.of(2026, 12, 9, 10, 0);
+		LocalDateTime end = start.plusHours(1);
+		Popup popup = Popup.create("test", start, end);
+
+		Clock atStart = Clock.fixed(start.toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
+		Clock beforeStart = Clock.offset(atStart, Duration.ofSeconds(-1));
+
+		assertThat(popup.isOpen(beforeStart)).isFalse();
+		assertThat(popup.isOpen(atStart)).isTrue();
+	}
+	
 }
