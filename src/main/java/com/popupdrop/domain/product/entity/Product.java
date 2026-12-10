@@ -1,6 +1,8 @@
 package com.popupdrop.domain.product.entity;
 
 import com.popupdrop.global.entity.BaseTimeEntity;
+import com.popupdrop.global.error.BusinessException;
+import com.popupdrop.global.error.ErrorCode;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -38,8 +40,11 @@ public class Product extends BaseTimeEntity {
 	private String image;
 
 	public static Product create(String category, String name, int price, String detail, String image) {
-		if (name == null || name.isBlank() || price < 0) {
-			throw new IllegalArgumentException();
+		if (name == null || name.isBlank()) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, "상품 이름은 필수입니다.");
+		}
+		if (price < 0) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, "상품 가격은 0원 이상이어야 합니다.");
 		}
 		Product product = new Product();
 		product.category = category;
