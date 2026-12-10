@@ -56,6 +56,7 @@ public class EntryTicketRepositoryTest {
 		found.enter(now, now.plusHours(1));
 		assertThat(found.getStatus()).isEqualTo(EntryStatus.ACTIVE);
 		assertThat(found.isExpired(now)).isFalse();
+		assertThat(found.isExpired(now.plusHours(1))).isTrue();
 		assertThat(found.isExpired(now.plusHours(2))).isTrue();
 	}
 
