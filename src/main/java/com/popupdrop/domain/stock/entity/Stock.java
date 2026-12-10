@@ -1,5 +1,7 @@
 package com.popupdrop.domain.stock.entity;
 
+import com.popupdrop.global.entity.BaseTimeEntity;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -10,12 +12,11 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
-// TODO(#12): PR #9 머지 후 BaseTimeEntity를 상속한다.
 @Getter
 @Entity
 @Table(name = "stock")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class Stock {
+public class Stock extends BaseTimeEntity {
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -2,6 +2,8 @@ package com.popupdrop.domain.order.entity;
 
 import java.time.LocalDateTime;
 
+import com.popupdrop.global.entity.BaseTimeEntity;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -12,13 +14,12 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
-// TODO(#12): PR #9 머지 후 BaseTimeEntity를 상속한다.
 // TODO(#12): 팀 합의 후 (user_id, idempotency_key) 복합 고유 제약을 적용한다.
 @Getter
 @Entity
 @Table(name = "orders")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class Orders {
+public class Orders extends BaseTimeEntity {
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
