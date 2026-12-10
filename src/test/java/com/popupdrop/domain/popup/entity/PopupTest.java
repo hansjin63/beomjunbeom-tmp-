@@ -7,6 +7,9 @@ import java.time.LocalDateTime;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.popupdrop.global.error.BusinessException;
+import com.popupdrop.global.error.ErrorCode;
+
 public class PopupTest {
 
 	@Test
@@ -28,7 +31,8 @@ public class PopupTest {
 		LocalDateTime start = LocalDateTime.of(2026, 12, 9, 10, 0);
 
 		assertThatThrownBy(() -> Popup.create("test", start, start))
-			.isInstanceOf(IllegalArgumentException.class);
+			.isInstanceOfSatisfying(BusinessException.class, e ->
+				assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
 	}
 
 	@Test
@@ -38,7 +42,8 @@ public class PopupTest {
 		LocalDateTime end = start.minusHours(1);
 
 		assertThatThrownBy(() -> Popup.create("test", start, end))
-			.isInstanceOf(IllegalArgumentException.class);
+			.isInstanceOfSatisfying(BusinessException.class, e ->
+				assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
 	}
 
 	@Test
@@ -48,9 +53,11 @@ public class PopupTest {
 		LocalDateTime end = start.plusHours(1);
 
 		assertThatThrownBy(() -> Popup.create("test", null, end))
-			.isInstanceOf(IllegalArgumentException.class);
+			.isInstanceOfSatisfying(BusinessException.class, e ->
+				assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
 		assertThatThrownBy(() -> Popup.create("test", start, null))
-			.isInstanceOf(IllegalArgumentException.class);
+			.isInstanceOfSatisfying(BusinessException.class, e ->
+				assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
 	}
 
 	@Test
@@ -60,11 +67,14 @@ public class PopupTest {
 		LocalDateTime end = start.plusHours(1);
 
 		assertThatThrownBy(() -> Popup.create(null, start, end))
-			.isInstanceOf(IllegalArgumentException.class);
+			.isInstanceOfSatisfying(BusinessException.class, e ->
+				assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
 		assertThatThrownBy(() -> Popup.create("", start, end))
-			.isInstanceOf(IllegalArgumentException.class);
+			.isInstanceOfSatisfying(BusinessException.class, e ->
+				assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
 		assertThatThrownBy(() -> Popup.create("   ", start, end))
-			.isInstanceOf(IllegalArgumentException.class);
+			.isInstanceOfSatisfying(BusinessException.class, e ->
+				assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
 	}
 
 }

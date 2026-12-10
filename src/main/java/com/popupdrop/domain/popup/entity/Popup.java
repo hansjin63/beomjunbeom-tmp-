@@ -3,6 +3,8 @@ package com.popupdrop.domain.popup.entity;
 import java.time.LocalDateTime;
 
 import com.popupdrop.global.entity.BaseTimeEntity;
+import com.popupdrop.global.error.BusinessException;
+import com.popupdrop.global.error.ErrorCode;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -36,12 +38,10 @@ public class Popup extends BaseTimeEntity {
 	public static Popup create(String name, LocalDateTime startDatetime, LocalDateTime endDatetime) {
 		if (startDatetime == null || endDatetime == null ||
 			!startDatetime.isBefore(endDatetime)) {
-			// 추후 BusinessException으로 변경
-			throw new IllegalArgumentException("팝업 시작 시각과 종료 시각은 필수이며 팝업 종료 시각은 시작 시각보다 늦어야 합니다.");
+			throw new BusinessException(ErrorCode.INVALID_INPUT, "팝업 시작 시각과 종료 시각은 필수이며 팝업 종료 시각은 시작 시각보다 늦어야 합니다.");
 		}
 		if (name == null || name.isBlank()) {
-			// 추후 BusinessException으로 변경
-			throw new IllegalArgumentException("팝업 이름은 필수입니다.");
+			throw new BusinessException(ErrorCode.INVALID_INPUT, "팝업 이름은 필수입니다.");
 		}
 		Popup popup = new Popup();
 		popup.name = name;
