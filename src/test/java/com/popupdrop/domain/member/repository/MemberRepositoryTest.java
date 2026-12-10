@@ -12,12 +12,18 @@ import org.springframework.transaction.annotation.Transactional;
 import com.popupdrop.domain.member.entity.Member;
 import com.popupdrop.domain.member.entity.MemberRole;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+
 @SpringBootTest
 @Transactional
 public class MemberRepositoryTest {
 
 	@Autowired
 	private MemberRepository memberRepository;
+
+	@PersistenceContext
+	private EntityManager entityManager;
 
 	@Test
 	@DisplayName("이미 등록된 이메일로 회원을 저장하면 실패한다")
@@ -58,13 +64,14 @@ public class MemberRepositoryTest {
 
 		Member saved = memberRepository.saveAndFlush(member);
 
-		assertThat(saved.getId()).isNotNull();
-		assertThat(saved.getCreatedDate()).isNotNull();
-		assertThat(saved.getUpdatedDate()).isNotNull();
-		assertThat(saved.getCreatedDate()).isEqualTo(saved.getUpdatedDate());
+		entityManager.clear();
 
 		Member found = memberRepository.findById(saved.getId()).orElseThrow();
 
+		assertThat(found.getId()).isNotNull();
+		assertThat(found.getCreatedDate()).isNotNull();
+		assertThat(found.getUpdatedDate()).isNotNull();
+		assertThat(found.getCreatedDate()).isEqualTo(found.getUpdatedDate());
 		assertThat(found.getName()).isEqualTo("홍길동");
 		assertThat(found.getRole()).isEqualTo(MemberRole.CUSTOMER);
 	}
