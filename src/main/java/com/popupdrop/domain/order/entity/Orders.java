@@ -2,10 +2,15 @@ package com.popupdrop.domain.order.entity;
 
 import java.time.LocalDateTime;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import com.popupdrop.global.entity.BaseTimeEntity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -34,9 +39,10 @@ public class Orders extends BaseTimeEntity {
 	@Column(name = "canceled_datetime")
 	private LocalDateTime canceledDatetime;
 
-	// TODO(#12): 상태 값이 확정되면 주문 상태 enum과 @Enumerated(EnumType.STRING)을 적용한다.
+	@Enumerated(EnumType.STRING)
+	@JdbcTypeCode(SqlTypes.VARCHAR)
 	@Column(name = "state", length = 20)
-	private String state;
+	private OrderState state;
 
 	@Column(name = "total_price")
 	private int totalPrice;

@@ -20,6 +20,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import com.popupdrop.domain.order.entity.OrderItem;
+import com.popupdrop.domain.order.entity.OrderState;
 import com.popupdrop.domain.order.entity.Orders;
 import com.popupdrop.domain.stock.entity.Stock;
 import com.popupdrop.global.config.JpaAuditingConfig;
@@ -58,11 +59,15 @@ class OrderStockMappingTest {
         assertThat(savedStock.getUpdatedDate()).isEqualTo(CREATED_AT);
         assertThat(savedOrder.getCreatedDate()).isEqualTo(CREATED_AT);
         assertThat(savedOrder.getUpdatedDate()).isEqualTo(CREATED_AT);
+        assertThat(savedOrder.getState()).isEqualTo(OrderState.CONFIRMED);
+        assertThat(jdbcTemplate.queryForObject("SELECT state FROM orders WHERE id = ?", String.class, order.getId()))
+                .isEqualTo("CONFIRMED");
 
         LocalDateTime updatedAt = CREATED_AT.plusMinutes(1);
         when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(updatedAt));
         setField(savedStock, "quantity", 8);
         setField(savedOrder, "canceledDatetime", updatedAt);
+        setField(savedOrder, "state", OrderState.CANCELED);
         entityManager.flush();
         entityManager.clear();
 
@@ -72,6 +77,9 @@ class OrderStockMappingTest {
         assertThat(updatedStock.getUpdatedDate()).isEqualTo(updatedAt);
         assertThat(updatedOrder.getCreatedDate()).isEqualTo(CREATED_AT);
         assertThat(updatedOrder.getUpdatedDate()).isEqualTo(updatedAt);
+        assertThat(updatedOrder.getState()).isEqualTo(OrderState.CANCELED);
+        assertThat(jdbcTemplate.queryForObject("SELECT state FROM orders WHERE id = ?", String.class, order.getId()))
+                .isEqualTo("CANCELED");
     }
 
     @Test
@@ -121,6 +129,7 @@ class OrderStockMappingTest {
         Orders order = BeanUtils.instantiateClass(Orders.class);
         setField(order, "userId", 4_000_000_002L);
         setField(order, "orderedAt", CREATED_AT);
+        setField(order, "state", OrderState.CONFIRMED);
         setField(order, "totalPrice", 12000);
         entityManager.persist(order);
         return order;
