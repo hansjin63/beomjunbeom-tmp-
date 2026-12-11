@@ -15,6 +15,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import com.popupdrop.domain.product.dto.ProductListItemResponse;
 import com.popupdrop.domain.product.service.ProductQueryService;
 import com.popupdrop.global.constant.SessionConst;
+import com.popupdrop.global.error.BusinessException;
+import com.popupdrop.global.error.ErrorCode;
 import com.popupdrop.global.error.GlobalExceptionHandler;
 
 public class ProductControllerTest {
@@ -55,6 +57,20 @@ public class ProductControllerTest {
 			.andExpect(jsonPath("$[0].id").value(7))
 			.andExpect(jsonPath("$[0].name").value("팝업 스티커"))
 			.andExpect(jsonPath("$[0].price").value(3000));
+
+		verify(service).getProducts(3L, 12L);
+	}
+
+	@Test
+	@DisplayName("상품 조회 서비스가 접근을 거절하면 403을 반환한다")
+	void returnsForbiddenWhenServiceDeniesAccess() throws Exception {
+		// given
+		when(service.getProducts(3L, 12L)).thenThrow(new BusinessException(ErrorCode.FORBIDDEN));
+
+		// when, then
+		mockMvc.perform(get("/api/popups/3/products")
+				.sessionAttr(SessionConst.LOGIN_MEMBER_ID, 12L))
+			.andExpect(status().isForbidden());
 
 		verify(service).getProducts(3L, 12L);
 	}
