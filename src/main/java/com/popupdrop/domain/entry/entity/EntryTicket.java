@@ -56,6 +56,9 @@ public class EntryTicket {
 	}
 
 	public void enter(LocalDateTime enteredAt, LocalDateTime expiresAt) {
+		if (this.status != EntryStatus.WAITING) {
+			throw new IllegalStateException("입장 대기 상태에서만 입장할수 있습니다. 현재 상태: " + this.status);
+		}
 		this.enteredAt = enteredAt;
 		this.expiresAt = expiresAt;
 		this.status = EntryStatus.ACTIVE;
@@ -66,15 +69,24 @@ public class EntryTicket {
 		return this.expiresAt != null && !now.isBefore(expiresAt);
 	}
 
+	//이미 종료된 기록들은 보존하고 입장과 대기중인 인원들만 완료처리
 	public void finish() {
-		this.status = EntryStatus.CLOSED;
+		if (this.status == EntryStatus.ACTIVE || this.status == EntryStatus.WAITING) {
+			this.status = EntryStatus.CLOSED;
+		}
 	}
 
 	public void exit() {
+		if (this.status != EntryStatus.ACTIVE) {
+			throw new IllegalStateException("입장권이 활성화된 상태에서만 나갈 수 있습니다. 현재 상태: " + this.status);
+		}
 		this.status = EntryStatus.EXITED;
 	}
 
 	public void expire() {
+		if (this.status != EntryStatus.ACTIVE) {
+			throw new IllegalStateException("입장권이 활성화된 상태에서만 만료될수 있습니다. 현재 상태: " + this.status);
+		}
 		this.status = EntryStatus.EXPIRED;
 	}
 
