@@ -1,0 +1,137 @@
+package com.popupdrop.domain.order;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.util.ReflectionTestUtils.setField;
+
+import java.time.LocalDateTime;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.auditing.DateTimeProvider;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import com.popupdrop.domain.order.entity.OrderItem;
+import com.popupdrop.domain.order.entity.OrderState;
+import com.popupdrop.domain.order.entity.Orders;
+import com.popupdrop.domain.stock.entity.Stock;
+import com.popupdrop.global.config.JpaAuditingConfig;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+
+@DataJpaTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Import(JpaAuditingConfig.class)
+class OrderStockMappingTest {
+
+    private static final Long PRODUCT_ID = 4_000_000_001L;
+    private static final LocalDateTime CREATED_AT = LocalDateTime.of(2026, 12, 11, 9, 0);
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @MockitoBean(name = "auditDateTimeProvider", enforceOverride = true)
+    private DateTimeProvider auditDateTimeProvider;
+
+    @Test
+    void recordsCreationAndModificationTimesForStockAndOrders() {
+        when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
+        Stock stock = persistStock();
+        Orders order = persistOrder();
+        entityManager.flush();
+        entityManager.clear();
+
+        Stock savedStock = entityManager.find(Stock.class, stock.getId());
+        Orders savedOrder = entityManager.find(Orders.class, order.getId());
+        assertThat(savedStock.getCreatedDate()).isEqualTo(CREATED_AT);
+        assertThat(savedStock.getUpdatedDate()).isEqualTo(CREATED_AT);
+        assertThat(savedOrder.getCreatedDate()).isEqualTo(CREATED_AT);
+        assertThat(savedOrder.getUpdatedDate()).isEqualTo(CREATED_AT);
+        assertThat(savedOrder.getState()).isEqualTo(OrderState.CONFIRMED);
+        assertThat(jdbcTemplate.queryForObject("SELECT state FROM orders WHERE id = ?", String.class, order.getId()))
+                .isEqualTo("CONFIRMED");
+
+        LocalDateTime updatedAt = CREATED_AT.plusMinutes(1);
+        when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(updatedAt));
+        setField(savedStock, "quantity", 8);
+        setField(savedOrder, "canceledDatetime", updatedAt);
+        setField(savedOrder, "state", OrderState.CANCELED);
+        entityManager.flush();
+        entityManager.clear();
+
+        Stock updatedStock = entityManager.find(Stock.class, stock.getId());
+        Orders updatedOrder = entityManager.find(Orders.class, order.getId());
+        assertThat(updatedStock.getCreatedDate()).isEqualTo(CREATED_AT);
+        assertThat(updatedStock.getUpdatedDate()).isEqualTo(updatedAt);
+        assertThat(updatedOrder.getCreatedDate()).isEqualTo(CREATED_AT);
+        assertThat(updatedOrder.getUpdatedDate()).isEqualTo(updatedAt);
+        assertThat(updatedOrder.getState()).isEqualTo(OrderState.CANCELED);
+        assertThat(jdbcTemplate.queryForObject("SELECT state FROM orders WHERE id = ?", String.class, order.getId()))
+                .isEqualTo("CANCELED");
+    }
+
+    @Test
+    void rejectsAnotherStockRowForTheSameProduct() {
+        when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
+        persistStock();
+        entityManager.flush();
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO stock (product_id, quantity, created_date, updated_date) VALUES (?, ?, ?, ?)",
+                PRODUCT_ID, 5, CREATED_AT, CREATED_AT))
+                .isInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    void keepsTheProductSnapshotOnTheOrderItem() {
+        when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
+        Orders order = persistOrder();
+
+        OrderItem item = BeanUtils.instantiateClass(OrderItem.class);
+        setField(item, "orderId", order.getId());
+        setField(item, "productId", PRODUCT_ID);
+        setField(item, "productName", "팝업 키링");
+        setField(item, "unitPrice", 6000);
+        setField(item, "quantity", 2);
+        entityManager.persist(item);
+        entityManager.flush();
+        entityManager.clear();
+
+        OrderItem savedItem = entityManager.find(OrderItem.class, item.getId());
+        assertThat(savedItem.getOrderId()).isEqualTo(order.getId());
+        assertThat(savedItem.getProductId()).isEqualTo(PRODUCT_ID);
+        assertThat(savedItem.getProductName()).isEqualTo("팝업 키링");
+        assertThat(savedItem.getUnitPrice()).isEqualTo(6000);
+        assertThat(savedItem.getQuantity()).isEqualTo(2);
+    }
+
+    private Stock persistStock() {
+        Stock stock = BeanUtils.instantiateClass(Stock.class);
+        setField(stock, "productId", PRODUCT_ID);
+        setField(stock, "quantity", 10);
+        entityManager.persist(stock);
+        return stock;
+    }
+
+    private Orders persistOrder() {
+        Orders order = BeanUtils.instantiateClass(Orders.class);
+        setField(order, "userId", 4_000_000_002L);
+        setField(order, "orderedAt", CREATED_AT);
+        setField(order, "state", OrderState.CONFIRMED);
+        setField(order, "totalPrice", 12000);
+        entityManager.persist(order);
+        return order;
+    }
+}
