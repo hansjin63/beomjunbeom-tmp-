@@ -17,3 +17,4 @@ spring:
 popupdrop:
   entry:
     max-capacity: 10
+    active-duration-minutes: 10
