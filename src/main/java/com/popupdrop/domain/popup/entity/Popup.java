@@ -43,6 +43,9 @@ public class Popup extends BaseTimeEntity {
 		if (name == null || name.isBlank()) {
 			throw new BusinessException(ErrorCode.INVALID_INPUT, "팝업 이름은 필수입니다.");
 		}
+		if (name.length() > 100) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, "팝업 이름은 100자 이하여야 합니다.");
+		}
 		Popup popup = new Popup();
 		popup.name = name;
 		popup.startDatetime = startDatetime;
