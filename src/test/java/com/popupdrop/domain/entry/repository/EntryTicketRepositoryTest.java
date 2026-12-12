@@ -47,6 +47,8 @@ public class EntryTicketRepositoryTest {
 		assertThat(found.getEnteredAt()).isNull();
 		assertThat(found.getExpiresAt()).isNull();
 		assertThat(found.getStatus()).isEqualTo(EntryStatus.WAITING);
+		assertThatThrownBy(found::exit).isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(found::expire).isInstanceOf(IllegalStateException.class);
 	}
 
 	@Test
@@ -61,15 +63,40 @@ public class EntryTicketRepositoryTest {
 	}
 
 	@Test
-	@DisplayName("각 상태변경 함수들이 제대로 동작한다")
-	void changeStatus() {
+	@DisplayName("완료 함수가 제대로 동작한다")
+	void finishStatus() {
 		EntryTicket found = repository.findById(saved.getId()).orElseThrow();
+		found.enter(now, now.plusHours(1));
+		found.finish();
+		assertThat(found.getStatus()).isEqualTo(EntryStatus.CLOSED);
+		assertThatThrownBy(found::exit).isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(found::expire).isInstanceOf(IllegalStateException.class);
+	}
+
+	@Test
+	@DisplayName("퇴장 함수가 제대로 동작한다")
+	void exitToFinish() {
+		EntryTicket found = repository.findById(saved.getId()).orElseThrow();
+		found.enter(now, now.plusHours(1));
 		found.exit();
 		assertThat(found.getStatus()).isEqualTo(EntryStatus.EXITED);
+		found.finish();
+		assertThat(found.getStatus()).isEqualTo(EntryStatus.EXITED);
+		assertThatThrownBy(found::exit).isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(found::expire).isInstanceOf(IllegalStateException.class);
+	}
+
+	@Test
+	@DisplayName("만료 함수가 제대로 동작한다")
+	void expireToFinish() {
+		EntryTicket found = repository.findById(saved.getId()).orElseThrow();
+		found.enter(now, now.plusHours(1));
 		found.expire();
 		assertThat(found.getStatus()).isEqualTo(EntryStatus.EXPIRED);
 		found.finish();
-		assertThat(found.getStatus()).isEqualTo(EntryStatus.CLOSED);
+		assertThat(found.getStatus()).isEqualTo(EntryStatus.EXPIRED);
+		assertThatThrownBy(found::exit).isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(found::expire).isInstanceOf(IllegalStateException.class);
 	}
 
 }
