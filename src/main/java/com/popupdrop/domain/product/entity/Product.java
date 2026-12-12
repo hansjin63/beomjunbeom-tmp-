@@ -33,13 +33,16 @@ public class Product extends BaseTimeEntity {
 	@Column(nullable = false)
 	private int price;
 
+	@Column(name = "popup_id", nullable = false)
+	private Long popupId;
+
 	@Column(columnDefinition = "TEXT")
 	private String detail;
 
 	@Column(length = 500)
 	private String image;
 
-	public static Product create(String category, String name, int price, String detail, String image) {
+	public static Product create(Long popupId, String category, String name, int price, String detail, String image) {
 		if (name == null || name.isBlank()) {
 			throw new BusinessException(ErrorCode.INVALID_INPUT, "상품 이름은 필수입니다.");
 		}
@@ -55,7 +58,11 @@ public class Product extends BaseTimeEntity {
 		if (image != null && image.length() > 500) {
 			throw new BusinessException(ErrorCode.INVALID_INPUT, "이미지 경로는 500자 이하여야 합니다.");
 		}
+		if (popupId == null || popupId <= 0) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, "유효한 팝업 ID가 필요합니다.");
+		}
 		Product product = new Product();
+		product.popupId = popupId;
 		product.category = category;
 		product.name = name;
 		product.price = price;
