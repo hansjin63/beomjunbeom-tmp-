@@ -43,8 +43,17 @@ public class Product extends BaseTimeEntity {
 		if (name == null || name.isBlank()) {
 			throw new BusinessException(ErrorCode.INVALID_INPUT, "상품 이름은 필수입니다.");
 		}
+		if (name.length() > 100) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, "상품 이름은 100자 이하여야 합니다.");
+		}
 		if (price < 0) {
 			throw new BusinessException(ErrorCode.INVALID_INPUT, "상품 가격은 0원 이상이어야 합니다.");
+		}
+		if (category != null && category.length() > 30) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, "카테고리는 30자 이하여야 합니다.");
+		}
+		if (image != null && image.length() > 500) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT, "이미지 경로는 500자 이하여야 합니다.");
 		}
 		Product product = new Product();
 		product.category = category;
