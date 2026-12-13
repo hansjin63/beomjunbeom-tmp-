@@ -107,5 +107,28 @@ public class PopupTest {
 		assertThat(popup.isOpen(beforeStart)).isFalse();
 		assertThat(popup.isOpen(atStart)).isTrue();
 	}
-	
+
+	@Test
+	@DisplayName("팝업 이름이 100자이면 정상적으로 생성된다")
+	void createPopupWhenNameLengthIs100() {
+		LocalDateTime start = LocalDateTime.of(2026, 12, 9, 10, 0);
+		LocalDateTime end = start.plusHours(1);
+		String name = "가".repeat(100);
+
+		Popup popup = Popup.create(name, start, end);
+
+		assertThat(popup.getName()).isEqualTo(name);
+	}
+
+	@Test
+	@DisplayName("팝업 이름이 100자를 초과하면 생성되지 않는다")
+	void createFailsWhenNameLengthExceeds100() {
+		LocalDateTime start = LocalDateTime.of(2026, 12, 9, 10, 0);
+		LocalDateTime end = start.plusHours(1);
+		String name = "가".repeat(101);
+
+		assertThatThrownBy(() -> Popup.create(name, start, end))
+			.isInstanceOfSatisfying(BusinessException.class, e ->
+				assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
+	}
 }
