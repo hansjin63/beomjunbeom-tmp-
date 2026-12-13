@@ -8,6 +8,7 @@ import static org.springframework.test.util.ReflectionTestUtils.setField;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -50,6 +51,7 @@ class OrderStockMappingTest {
     private DateTimeProvider auditDateTimeProvider;
 
     @Test
+    @DisplayName("재고와 주문을 처음 저장하면 생성·수정 시각이 같고 변경하면 수정 시각만 갱신된다")
     void recordsCreationAndModificationTimesForStockAndOrders() {
         when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
         Stock stock = persistStock();
@@ -88,6 +90,7 @@ class OrderStockMappingTest {
     }
 
     @Test
+    @DisplayName("같은 상품의 재고를 두 행으로 저장할 수 없다")
     void rejectsAnotherStockRowForTheSameProduct() {
         when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
         persistStock();
@@ -100,6 +103,7 @@ class OrderStockMappingTest {
     }
 
     @Test
+    @DisplayName("주문상품을 다시 조회하면 구매 당시 상품명과 단가, 수량이 유지된다")
     void keepsTheProductSnapshotOnTheOrderItem() {
         when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
         Orders order = persistOrder();
@@ -122,7 +126,8 @@ class OrderStockMappingTest {
         assertThat(savedItem.getQuantity()).isEqualTo(2);
     }
 
-    @ParameterizedTest
+    @DisplayName("주문의 필수 컬럼을 NULL로 변경할 수 없다")
+    @ParameterizedTest(name = "{0}에 NULL을 넣으면 거절된다")
     @ValueSource(strings = {"user_id", "idempotency_key", "ordered_at", "state", "total_price", "address"})
     void rejectsNullInRequiredOrderColumn(String column) {
         when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
@@ -133,7 +138,8 @@ class OrderStockMappingTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
-    @ParameterizedTest
+    @DisplayName("주문상품의 필수 컬럼을 NULL로 변경할 수 없다")
+    @ParameterizedTest(name = "{0}에 NULL을 넣으면 거절된다")
     @ValueSource(strings = {"order_id", "product_id", "product_name", "quantity", "unit_price"})
     void rejectsNullInRequiredOrderItemColumn(String column) {
         when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
@@ -146,6 +152,7 @@ class OrderStockMappingTest {
     }
 
     @Test
+    @DisplayName("같은 회원의 주문에서만 요청 키 중복을 거절한다")
     void rejectsRepeatedRequestKeyOnlyForTheSameUser() {
         when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
         Orders order = persistOrder();
@@ -162,6 +169,7 @@ class OrderStockMappingTest {
     }
 
     @Test
+    @DisplayName("같은 주문에서만 동일 상품의 중복 저장을 거절한다")
     void rejectsRepeatedProductOnlyInTheSameOrder() {
         when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
         Orders first = persistOrder();
