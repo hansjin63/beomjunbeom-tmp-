@@ -6,13 +6,16 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 @Getter
 @Entity
-@Table(name = "order_items")
+@Table(name = "order_items", uniqueConstraints = {
+	@UniqueConstraint(name = "uk_order_items_order_id_product_id", columnNames = {"order_id", "product_id"})
+})
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class OrderItem {
 

@@ -15,14 +15,16 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
-// TODO(#12): 팀 합의 후 (user_id, idempotency_key) 복합 고유 제약을 적용한다.
 @Getter
 @Entity
-@Table(name = "orders")
+@Table(name = "orders", uniqueConstraints = {
+	@UniqueConstraint(name = "uk_orders_user_id_idempotency_key", columnNames = {"user_id", "idempotency_key"})
+})
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Orders extends BaseTimeEntity {
 
