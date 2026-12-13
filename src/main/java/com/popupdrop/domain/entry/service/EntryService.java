@@ -41,6 +41,10 @@ public class EntryService {
 			.findTopByPopupIdAndMemberIdOrderByIdDesc(popupId, memberId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND));
 
+		if (ticket.getStatus() == EntryStatus.EXPIRED) {
+			throw new BusinessException(ErrorCode.TICKET_EXPIRED);
+		}
+
 		if (ticket.getStatus() != EntryStatus.ACTIVE) {
 			throw new BusinessException(ErrorCode.TICKET_NOT_ACTIVE);
 		}
@@ -48,6 +52,7 @@ public class EntryService {
 		if (ticket.isExpired(now)) {
 			throw new BusinessException(ErrorCode.TICKET_EXPIRED);
 		}
+
 		return ticket;
 	}
 
