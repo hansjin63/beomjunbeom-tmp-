@@ -20,19 +20,19 @@ public class OrderItem {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
-	@Column(name = "product_name", length = 100)
+	@Column(name = "product_name", length = 100, nullable = false)
 	private String productName;
 
-	@Column(name = "quantity")
+	@Column(name = "quantity", nullable = false)
 	private int quantity;
 
-	@Column(name = "unit_price")
+	@Column(name = "unit_price", nullable = false)
 	private int unitPrice;
 
-	@Column(name = "order_id")
+	@Column(name = "order_id", nullable = false)
 	private Long orderId;
 
 	// TODO(#12): Product 테이블이 추가되면 DB 외래 키를 연결한다.
-	@Column(name = "product_id")
+	@Column(name = "product_id", nullable = false)
 	private Long productId;
 }

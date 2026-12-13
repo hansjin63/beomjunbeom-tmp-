@@ -128,6 +128,8 @@ class OrderStockMappingTest {
     private Orders persistOrder() {
         Orders order = BeanUtils.instantiateClass(Orders.class);
         setField(order, "userId", 4_000_000_002L);
+        setField(order, "idempotencyKey", "order-request-1");
+        setField(order, "address", "서울시 테스트로 1");
         setField(order, "orderedAt", CREATED_AT);
         setField(order, "state", OrderState.CONFIRMED);
         setField(order, "totalPrice", 12000);

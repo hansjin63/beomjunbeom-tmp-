@@ -30,10 +30,10 @@ public class Orders extends BaseTimeEntity {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
-	@Column(name = "idempotency_key", length = 100)
+	@Column(name = "idempotency_key", length = 100, nullable = false)
 	private String idempotencyKey;
 
-	@Column(name = "ordered_at")
+	@Column(name = "ordered_at", nullable = false)
 	private LocalDateTime orderedAt;
 
 	@Column(name = "canceled_datetime")
@@ -41,16 +41,16 @@ public class Orders extends BaseTimeEntity {
 
 	@Enumerated(EnumType.STRING)
 	@JdbcTypeCode(SqlTypes.VARCHAR)
-	@Column(name = "state", length = 20)
+	@Column(name = "state", length = 20, nullable = false)
 	private OrderState state;
 
-	@Column(name = "total_price")
+	@Column(name = "total_price", nullable = false)
 	private int totalPrice;
 
-	@Column(name = "address", length = 255)
+	@Column(name = "address", length = 255, nullable = false)
 	private String address;
 
 	// TODO(#12): Member 테이블이 추가되면 DB 외래 키를 연결한다.
-	@Column(name = "user_id")
+	@Column(name = "user_id", nullable = false)
 	private Long userId;
 }
