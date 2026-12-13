@@ -22,7 +22,7 @@ public class Stock extends BaseTimeEntity {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
-	// TODO(#12): Product 테이블이 추가되면 DB 외래 키를 연결한다.
+	// TODO(#29): 상품 테이블에 DB 외래 키를 연결한다.
 	@Column(name = "product_id", nullable = false, unique = true)
 	private Long productId;
 

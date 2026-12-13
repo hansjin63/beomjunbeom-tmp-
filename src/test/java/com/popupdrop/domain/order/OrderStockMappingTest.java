@@ -38,7 +38,7 @@ import jakarta.persistence.PersistenceContext;
 class OrderStockMappingTest {
 
     private static final Long PRODUCT_ID = 4_000_000_001L;
-    private static final long USER_ID = 4_000_000_002L;
+    private static final long MEMBER_ID = 4_000_000_002L;
     private static final LocalDateTime CREATED_AT = LocalDateTime.of(2026, 12, 11, 9, 0);
 
     @PersistenceContext
@@ -65,6 +65,7 @@ class OrderStockMappingTest {
         assertThat(savedStock.getUpdatedDate()).isEqualTo(CREATED_AT);
         assertThat(savedOrder.getCreatedDate()).isEqualTo(CREATED_AT);
         assertThat(savedOrder.getUpdatedDate()).isEqualTo(CREATED_AT);
+        assertThat(savedOrder.getMemberId()).isEqualTo(MEMBER_ID);
         assertThat(savedOrder.getState()).isEqualTo(OrderState.CONFIRMED);
         assertThat(savedOrder.getCanceledDatetime()).isNull();
         assertThat(jdbcTemplate.queryForObject("SELECT state FROM orders WHERE id = ?", String.class, order.getId()))
@@ -85,6 +86,7 @@ class OrderStockMappingTest {
         assertThat(updatedOrder.getCreatedDate()).isEqualTo(CREATED_AT);
         assertThat(updatedOrder.getUpdatedDate()).isEqualTo(updatedAt);
         assertThat(updatedOrder.getState()).isEqualTo(OrderState.CANCELED);
+        assertThat(updatedOrder.getCanceledDatetime()).isEqualTo(updatedAt);
         assertThat(jdbcTemplate.queryForObject("SELECT state FROM orders WHERE id = ?", String.class, order.getId()))
                 .isEqualTo("CANCELED");
     }
@@ -128,7 +130,7 @@ class OrderStockMappingTest {
 
     @DisplayName("주문의 필수 컬럼을 NULL로 변경할 수 없다")
     @ParameterizedTest(name = "{0}에 NULL을 넣으면 거절된다")
-    @ValueSource(strings = {"user_id", "idempotency_key", "ordered_at", "state", "total_price", "address"})
+    @ValueSource(strings = {"member_id", "idempotency_key", "ordered_at", "state", "total_price", "address"})
     void rejectsNullInRequiredOrderColumn(String column) {
         when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
         Orders order = persistOrder();
@@ -153,16 +155,16 @@ class OrderStockMappingTest {
 
     @Test
     @DisplayName("같은 회원의 주문에서만 요청 키 중복을 거절한다")
-    void rejectsRepeatedRequestKeyOnlyForTheSameUser() {
+    void rejectsRepeatedRequestKeyOnlyForTheSameMember() {
         when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
         Orders order = persistOrder();
-        persistOrder(USER_ID, "order-request-2");
-        persistOrder(USER_ID + 1, order.getIdempotencyKey());
+        persistOrder(MEMBER_ID, "order-request-2");
+        persistOrder(MEMBER_ID + 1, order.getIdempotencyKey());
 
         assertThatThrownBy(() -> jdbcTemplate.update("""
-                INSERT INTO orders (user_id, idempotency_key, ordered_at, state, total_price, address,
+                INSERT INTO orders (member_id, idempotency_key, ordered_at, state, total_price, address,
                                     created_date, updated_date)
-                SELECT user_id, idempotency_key, ordered_at, state, total_price, address, created_date, updated_date
+                SELECT member_id, idempotency_key, ordered_at, state, total_price, address, created_date, updated_date
                 FROM orders WHERE id = ?
                 """, order.getId()))
                 .isInstanceOf(DuplicateKeyException.class);
@@ -173,7 +175,7 @@ class OrderStockMappingTest {
     void rejectsRepeatedProductOnlyInTheSameOrder() {
         when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
         Orders first = persistOrder();
-        Orders second = persistOrder(USER_ID, "order-request-2");
+        Orders second = persistOrder(MEMBER_ID, "order-request-2");
         insertItem(first.getId(), PRODUCT_ID);
         insertItem(first.getId(), PRODUCT_ID + 1);
         insertItem(second.getId(), PRODUCT_ID);
@@ -198,12 +200,12 @@ class OrderStockMappingTest {
     }
 
     private Orders persistOrder() {
-        return persistOrder(USER_ID, "order-request-1");
+        return persistOrder(MEMBER_ID, "order-request-1");
     }
 
-    private Orders persistOrder(long userId, String requestKey) {
+    private Orders persistOrder(long memberId, String requestKey) {
         Orders order = BeanUtils.instantiateClass(Orders.class);
-        setField(order, "userId", userId);
+        setField(order, "memberId", memberId);
         setField(order, "idempotencyKey", requestKey);
         setField(order, "address", "서울시 테스트로 1");
         setField(order, "orderedAt", CREATED_AT);

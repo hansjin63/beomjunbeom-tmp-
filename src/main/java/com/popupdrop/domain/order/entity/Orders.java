@@ -23,7 +23,7 @@ import lombok.NoArgsConstructor;
 @Getter
 @Entity
 @Table(name = "orders", uniqueConstraints = {
-	@UniqueConstraint(name = "uk_orders_user_id_idempotency_key", columnNames = {"user_id", "idempotency_key"})
+	@UniqueConstraint(name = "uk_orders_member_id_idempotency_key", columnNames = {"member_id", "idempotency_key"})
 })
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Orders extends BaseTimeEntity {
@@ -52,7 +52,7 @@ public class Orders extends BaseTimeEntity {
 	@Column(name = "address", length = 255, nullable = false)
 	private String address;
 
-	// TODO(#12): Member 테이블이 추가되면 DB 외래 키를 연결한다.
-	@Column(name = "user_id", nullable = false)
-	private Long userId;
+	// TODO(#29): 회원 테이블에 DB 외래 키를 연결한다.
+	@Column(name = "member_id", nullable = false)
+	private Long memberId;
 }
