@@ -9,11 +9,14 @@ import java.time.LocalDateTime;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.auditing.DateTimeProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,6 +37,7 @@ import jakarta.persistence.PersistenceContext;
 class OrderStockMappingTest {
 
     private static final Long PRODUCT_ID = 4_000_000_001L;
+    private static final long USER_ID = 4_000_000_002L;
     private static final LocalDateTime CREATED_AT = LocalDateTime.of(2026, 12, 11, 9, 0);
 
     @PersistenceContext
@@ -60,6 +64,7 @@ class OrderStockMappingTest {
         assertThat(savedOrder.getCreatedDate()).isEqualTo(CREATED_AT);
         assertThat(savedOrder.getUpdatedDate()).isEqualTo(CREATED_AT);
         assertThat(savedOrder.getState()).isEqualTo(OrderState.CONFIRMED);
+        assertThat(savedOrder.getCanceledDatetime()).isNull();
         assertThat(jdbcTemplate.queryForObject("SELECT state FROM orders WHERE id = ?", String.class, order.getId()))
                 .isEqualTo("CONFIRMED");
 
@@ -117,6 +122,65 @@ class OrderStockMappingTest {
         assertThat(savedItem.getQuantity()).isEqualTo(2);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"user_id", "idempotency_key", "ordered_at", "state", "total_price", "address"})
+    void rejectsNullInRequiredOrderColumn(String column) {
+        when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
+        Orders order = persistOrder();
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "UPDATE orders SET " + column + " = NULL WHERE id = ?", order.getId()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"order_id", "product_id", "product_name", "quantity", "unit_price"})
+    void rejectsNullInRequiredOrderItemColumn(String column) {
+        when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
+        Orders order = persistOrder();
+        insertItem(order.getId(), PRODUCT_ID);
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "UPDATE order_items SET " + column + " = NULL WHERE order_id = ?", order.getId()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void rejectsRepeatedRequestKeyOnlyForTheSameUser() {
+        when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
+        Orders order = persistOrder();
+        persistOrder(USER_ID, "order-request-2");
+        persistOrder(USER_ID + 1, order.getIdempotencyKey());
+
+        assertThatThrownBy(() -> jdbcTemplate.update("""
+                INSERT INTO orders (user_id, idempotency_key, ordered_at, state, total_price, address,
+                                    created_date, updated_date)
+                SELECT user_id, idempotency_key, ordered_at, state, total_price, address, created_date, updated_date
+                FROM orders WHERE id = ?
+                """, order.getId()))
+                .isInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    void rejectsRepeatedProductOnlyInTheSameOrder() {
+        when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
+        Orders first = persistOrder();
+        Orders second = persistOrder(USER_ID, "order-request-2");
+        insertItem(first.getId(), PRODUCT_ID);
+        insertItem(first.getId(), PRODUCT_ID + 1);
+        insertItem(second.getId(), PRODUCT_ID);
+
+        assertThatThrownBy(() -> insertItem(first.getId(), PRODUCT_ID))
+                .isInstanceOf(DuplicateKeyException.class);
+    }
+
+    private void insertItem(long orderId, long productId) {
+        jdbcTemplate.update("""
+                INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price)
+                VALUES (?, ?, '팝업 키링', 2, 6000)
+                """, orderId, productId);
+    }
+
     private Stock persistStock() {
         Stock stock = BeanUtils.instantiateClass(Stock.class);
         setField(stock, "productId", PRODUCT_ID);
@@ -126,9 +190,13 @@ class OrderStockMappingTest {
     }
 
     private Orders persistOrder() {
+        return persistOrder(USER_ID, "order-request-1");
+    }
+
+    private Orders persistOrder(long userId, String requestKey) {
         Orders order = BeanUtils.instantiateClass(Orders.class);
-        setField(order, "userId", 4_000_000_002L);
-        setField(order, "idempotencyKey", "order-request-1");
+        setField(order, "userId", userId);
+        setField(order, "idempotencyKey", requestKey);
         setField(order, "address", "서울시 테스트로 1");
         setField(order, "orderedAt", CREATED_AT);
         setField(order, "state", OrderState.CONFIRMED);
