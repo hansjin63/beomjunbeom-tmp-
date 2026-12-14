@@ -1,6 +1,8 @@
 package com.popupdrop.domain.stock.entity;
 
 import com.popupdrop.global.entity.BaseTimeEntity;
+import com.popupdrop.global.error.BusinessException;
+import com.popupdrop.global.error.ErrorCode;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -28,4 +30,15 @@ public class Stock extends BaseTimeEntity {
 
 	@Column(name = "quantity", nullable = false)
 	private int quantity;
+
+	public static Stock create(Long productId, int quantity) {
+		if (productId == null || productId <= 0 || quantity < 0) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+
+		Stock stock = new Stock();
+		stock.productId = productId;
+		stock.quantity = quantity;
+		return stock;
+	}
 }
