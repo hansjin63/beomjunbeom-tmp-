@@ -26,7 +26,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import com.popupdrop.domain.order.entity.OrderItem;
 import com.popupdrop.domain.order.entity.OrderState;
 import com.popupdrop.domain.order.entity.Orders;
+import com.popupdrop.domain.order.repository.OrderItemRepository;
+import com.popupdrop.domain.order.repository.OrderRepository;
 import com.popupdrop.domain.stock.entity.Stock;
+import com.popupdrop.domain.stock.repository.StockRepository;
 import com.popupdrop.global.config.JpaAuditingConfig;
 
 import jakarta.persistence.EntityManager;
@@ -47,6 +50,15 @@ class OrderStockMappingTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private StockRepository stockRepository;
+
+    @Autowired
+    private OrderRepository orderRepository;
+
+    @Autowired
+    private OrderItemRepository orderItemRepository;
+
     @MockitoBean(name = "auditDateTimeProvider", enforceOverride = true)
     private DateTimeProvider auditDateTimeProvider;
 
@@ -59,8 +71,10 @@ class OrderStockMappingTest {
         entityManager.flush();
         entityManager.clear();
 
-        Stock savedStock = entityManager.find(Stock.class, stock.getId());
-        Orders savedOrder = entityManager.find(Orders.class, order.getId());
+        Stock savedStock = stockRepository.findByProductId(PRODUCT_ID).orElseThrow();
+        Orders savedOrder = orderRepository.findById(order.getId()).orElseThrow();
+        assertThat(savedStock.getId()).isEqualTo(stock.getId());
+        assertThat(savedStock.getQuantity()).isEqualTo(10);
         assertThat(savedStock.getCreatedDate()).isEqualTo(CREATED_AT);
         assertThat(savedStock.getUpdatedDate()).isEqualTo(CREATED_AT);
         assertThat(savedOrder.getCreatedDate()).isEqualTo(CREATED_AT);
@@ -79,8 +93,8 @@ class OrderStockMappingTest {
         entityManager.flush();
         entityManager.clear();
 
-        Stock updatedStock = entityManager.find(Stock.class, stock.getId());
-        Orders updatedOrder = entityManager.find(Orders.class, order.getId());
+        Stock updatedStock = stockRepository.findById(stock.getId()).orElseThrow();
+        Orders updatedOrder = orderRepository.findById(order.getId()).orElseThrow();
         assertThat(updatedStock.getCreatedDate()).isEqualTo(CREATED_AT);
         assertThat(updatedStock.getUpdatedDate()).isEqualTo(updatedAt);
         assertThat(updatedOrder.getCreatedDate()).isEqualTo(CREATED_AT);
@@ -116,11 +130,10 @@ class OrderStockMappingTest {
         setField(item, "productName", "팝업 키링");
         setField(item, "unitPrice", 6000);
         setField(item, "quantity", 2);
-        entityManager.persist(item);
-        entityManager.flush();
+        orderItemRepository.saveAndFlush(item);
         entityManager.clear();
 
-        OrderItem savedItem = entityManager.find(OrderItem.class, item.getId());
+        OrderItem savedItem = orderItemRepository.findById(item.getId()).orElseThrow();
         assertThat(savedItem.getOrderId()).isEqualTo(order.getId());
         assertThat(savedItem.getProductId()).isEqualTo(PRODUCT_ID);
         assertThat(savedItem.getProductName()).isEqualTo("팝업 키링");
@@ -151,6 +164,36 @@ class OrderStockMappingTest {
         assertThatThrownBy(() -> jdbcTemplate.update(
                 "UPDATE order_items SET " + column + " = NULL WHERE order_id = ?", order.getId()))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("회원과 요청 키가 모두 일치하는 주문만 조회한다")
+    void findsOrderByMemberAndRequestKey() {
+        when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
+        Orders order = persistOrder();
+        persistOrder(MEMBER_ID, "order-request-2");
+        persistOrder(MEMBER_ID + 1, order.getIdempotencyKey());
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(orderRepository.findByMemberIdAndIdempotencyKey(MEMBER_ID, order.getIdempotencyKey()))
+                .map(Orders::getId).contains(order.getId());
+        assertThat(orderRepository.findByMemberIdAndIdempotencyKey(MEMBER_ID + 1, "order-request-2")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("지정한 주문에 속한 상품만 모두 조회한다")
+    void findsItemsForOneOrder() {
+        when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
+        Orders first = persistOrder();
+        Orders second = persistOrder(MEMBER_ID, "order-request-2");
+        insertItem(first.getId(), PRODUCT_ID);
+        insertItem(first.getId(), PRODUCT_ID + 1);
+        insertItem(second.getId(), PRODUCT_ID);
+
+        assertThat(orderItemRepository.findAllByOrderId(first.getId()))
+                .extracting(OrderItem::getProductId)
+                .containsExactlyInAnyOrder(PRODUCT_ID, PRODUCT_ID + 1);
     }
 
     @Test
@@ -192,11 +235,7 @@ class OrderStockMappingTest {
     }
 
     private Stock persistStock() {
-        Stock stock = BeanUtils.instantiateClass(Stock.class);
-        setField(stock, "productId", PRODUCT_ID);
-        setField(stock, "quantity", 10);
-        entityManager.persist(stock);
-        return stock;
+        return stockRepository.save(Stock.create(PRODUCT_ID, 10));
     }
 
     private Orders persistOrder() {
@@ -211,7 +250,6 @@ class OrderStockMappingTest {
         setField(order, "orderedAt", CREATED_AT);
         setField(order, "state", OrderState.CONFIRMED);
         setField(order, "totalPrice", 12000);
-        entityManager.persist(order);
-        return order;
+        return orderRepository.save(order);
     }
 }
