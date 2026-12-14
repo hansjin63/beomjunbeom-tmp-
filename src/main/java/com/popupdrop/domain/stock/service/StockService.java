@@ -16,19 +16,19 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class StockService {
 
-    private final StockRepository stockRepository;
+	private final StockRepository stockRepository;
 
-    @Transactional
-    public void createStock(Long productId, int quantity) {
-        Stock stock = Stock.create(productId, quantity);
-        try {
-            stockRepository.save(stock);
-        } catch (DataIntegrityViolationException e) {
-            if (e.getCause() instanceof ConstraintViolationException violation
-                    && violation.getKind() == ConstraintViolationException.ConstraintKind.UNIQUE) {
-                throw new BusinessException(ErrorCode.CONFLICT);
-            }
-            throw e;
-        }
-    }
+	@Transactional
+	public void createStock(Long productId, int quantity) {
+		Stock stock = Stock.create(productId, quantity);
+		try {
+			stockRepository.save(stock);
+		} catch (DataIntegrityViolationException e) {
+			if (e.getCause() instanceof ConstraintViolationException violation
+				&& violation.getKind() == ConstraintViolationException.ConstraintKind.UNIQUE) {
+				throw new BusinessException(ErrorCode.CONFLICT);
+			}
+			throw e;
+		}
+	}
 }

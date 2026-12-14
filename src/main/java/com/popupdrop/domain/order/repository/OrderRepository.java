@@ -8,5 +8,5 @@ import com.popupdrop.domain.order.entity.Orders;
 
 public interface OrderRepository extends JpaRepository<Orders, Long> {
 
-    Optional<Orders> findByMemberIdAndIdempotencyKey(Long memberId, String idempotencyKey);
+	Optional<Orders> findByMemberIdAndIdempotencyKey(Long memberId, String idempotencyKey);
 }

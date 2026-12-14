@@ -27,45 +27,45 @@ import jakarta.persistence.EntityManager;
 @Import({StockService.class, ClockConfig.class, JpaAuditingConfig.class})
 class StockServiceTest {
 
-    private static final Long PRODUCT_ID = 4_000_000_003L;
+	private static final Long PRODUCT_ID = 4_000_000_003L;
 
-    @Autowired
-    private StockService stockService;
+	@Autowired
+	private StockService stockService;
 
-    @Autowired
-    private StockRepository stockRepository;
+	@Autowired
+	private StockRepository stockRepository;
 
-    @Autowired
-    private EntityManager entityManager;
+	@Autowired
+	private EntityManager entityManager;
 
-    @DisplayName("상품의 초기 재고를 지정한 수량으로 저장한다")
-    @ParameterizedTest
-    @ValueSource(ints = {0, 10})
-    void createsInitialStock(int quantity) {
-        stockService.createStock(PRODUCT_ID, quantity);
-        entityManager.flush();
-        entityManager.clear();
+	@DisplayName("상품의 초기 재고를 지정한 수량으로 저장한다")
+	@ParameterizedTest
+	@ValueSource(ints = {0, 10})
+	void createsInitialStock(int quantity) {
+		stockService.createStock(PRODUCT_ID, quantity);
+		entityManager.flush();
+		entityManager.clear();
 
-        Stock stock = stockRepository.findByProductId(PRODUCT_ID).orElseThrow();
-        assertThat(stock.getQuantity()).isEqualTo(quantity);
-    }
+		Stock stock = stockRepository.findByProductId(PRODUCT_ID).orElseThrow();
+		assertThat(stock.getQuantity()).isEqualTo(quantity);
+	}
 
-    @DisplayName("상품 ID가 없거나 0 이하인 경우와 음수 재고를 거절한다")
-    @ParameterizedTest
-    @CsvSource({", 10", "0, 10", "-1, 10", "1, -1"})
-    void rejectsInvalidStock(Long productId, int quantity) {
-        assertThatThrownBy(() -> stockService.createStock(productId, quantity))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
-    }
+	@DisplayName("상품 ID가 없거나 0 이하인 경우와 음수 재고를 거절한다")
+	@ParameterizedTest
+	@CsvSource({", 10", "0, 10", "-1, 10", "1, -1"})
+	void rejectsInvalidStock(Long productId, int quantity) {
+		assertThatThrownBy(() -> stockService.createStock(productId, quantity))
+			.isInstanceOfSatisfying(BusinessException.class,
+				e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT));
+	}
 
-    @Test
-    @DisplayName("같은 상품의 초기 재고를 다시 생성하면 충돌로 처리한다")
-    void rejectsDuplicateStock() {
-        stockService.createStock(PRODUCT_ID, 10);
+	@Test
+	@DisplayName("같은 상품의 초기 재고를 다시 생성하면 충돌로 처리한다")
+	void rejectsDuplicateStock() {
+		stockService.createStock(PRODUCT_ID, 10);
 
-        assertThatThrownBy(() -> stockService.createStock(PRODUCT_ID, 5))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.CONFLICT));
-    }
+		assertThatThrownBy(() -> stockService.createStock(PRODUCT_ID, 5))
+			.isInstanceOfSatisfying(BusinessException.class,
+				e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.CONFLICT));
+	}
 }

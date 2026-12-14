@@ -8,5 +8,5 @@ import com.popupdrop.domain.stock.entity.Stock;
 
 public interface StockRepository extends JpaRepository<Stock, Long> {
 
-    Optional<Stock> findByProductId(Long productId);
+	Optional<Stock> findByProductId(Long productId);
 }

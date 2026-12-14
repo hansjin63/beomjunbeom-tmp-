@@ -8,5 +8,5 @@ import com.popupdrop.domain.order.entity.OrderItem;
 
 public interface OrderItemRepository extends JpaRepository<OrderItem, Long> {
 
-    List<OrderItem> findAllByOrderId(Long orderId);
+	List<OrderItem> findAllByOrderId(Long orderId);
 }
