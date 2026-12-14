@@ -17,13 +17,14 @@ public class AuthService {
 
 	private final MemberRepository memberRepository;
 	private final PasswordEncoder passwordEncoder;
+	private static final String LOGIN_FAILED_MESSAGE = "아이디 또는 비밀번호가 올바르지 않습니다.";
 
 	public Long login(LoginRequest request){
 		Member member = memberRepository.findByIdName(request.idName())
-			.orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+			.orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED, LOGIN_FAILED_MESSAGE));
 
-		if(!passwordEncoder.matches(request.password(), member.getPasswordHash())) {
-			throw new BusinessException(ErrorCode.UNAUTHORIZED);
+		if (!passwordEncoder.matches(request.password(), member.getPasswordHash())) {
+			throw new BusinessException(ErrorCode.UNAUTHORIZED, LOGIN_FAILED_MESSAGE);
 		}
 
 		return member.getId();
