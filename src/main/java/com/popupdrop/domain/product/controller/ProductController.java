@@ -26,7 +26,7 @@ public class ProductController {
 		@PathVariable("popupId") Long popupId,
 		@SessionAttribute(name = SessionConst.LOGIN_MEMBER_ID, required = false) Long memberId
 	) {
-		if (memberId == null){
+		if (memberId == null) {
 			throw new BusinessException(ErrorCode.UNAUTHORIZED);
 		}
 		return productQueryService.getProducts(popupId);
