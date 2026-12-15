@@ -66,13 +66,13 @@ public class ProductControllerTest {
 	void returnsNotFoundWhenPopupDoesNotExist() throws Exception {
 		// given
 		when(service.getProducts(3L))
-			.thenThrow(new BusinessException(ErrorCode.NOT_FOUND));
+			.thenThrow(new BusinessException(ErrorCode.POPUP_NOT_FOUND));
 
 		// when, then
 		mockMvc.perform(get("/api/popups/3/products")
 				.sessionAttr(SessionConst.LOGIN_MEMBER_ID, 12L))
 			.andExpect(status().isNotFound())
-			.andExpect(jsonPath("$.code").value("C004"));
+			.andExpect(jsonPath("$.code").value("P001"));
 
 		verify(service).getProducts(3L);
 	}
