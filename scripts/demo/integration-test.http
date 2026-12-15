@@ -1,0 +1,289 @@
+### ============================================================
+### PopupDrop 1차 통합 테스트 시나리오 (IntelliJ HTTP Client)
+###
+### [사전 준비]
+### 1. Docker MySQL 실행 후 스프링 부트 서버(PopupdropApplication) 실행
+### 2. scripts/demo/seed.sql 실행 후, verify.sql 1번 쿼리로 실제 값 확인
+### 3. 아래 변수를 실제 시드 DB의 popup_id, product_id, 로그인 계정으로 수정
+### 4. 위에서부터 순서대로 초록색 ▶ 버튼 클릭 (로그인 후 JSESSIONID 쿠키 자동 유지)
+### ============================================================
+
+@host = http://localhost:8080
+@popupId = 1
+@productId = 1
+@customer1Id = demo_customer
+@customer1Password = demo1234
+@customer2Id = demo_customer2
+@customer2Password = demo1234
+@orderKey1 = demo-order-001
+@orderKey2 = demo-order-002
+@orderKey3 = demo-order-003
+
+
+### ============================================================
+### [필수 시나리오 1] 비로그인 차단 (401 / C002)
+### - 로그인 쿠키 없이 호출해도 모두 401(C002)로 차단되는지 확인
+### ============================================================
+
+### 1-1. 비로그인 대기 등록 차단 (기대: 401, code=C002)
+# @no-cookie-jar
+POST {{host}}/api/popups/{{popupId}}/queue
+
+### 1-2. 비로그인 상품 목록 조회 차단 (기대: 401, code=C002)
+# @no-cookie-jar
+GET {{host}}/api/popups/{{popupId}}/products
+
+### 1-3. 비로그인 모의 구매 차단 (기대: 401, code=C002)
+# @no-cookie-jar
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "demo-order-anonymous",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 1
+    }
+  ]
+}
+
+
+### ============================================================
+### [필수 시나리오 2] 로그인 & 미입장 우회 차단 (204, 404 / E001)
+### - 로그인 직후 입장 등록 없이 상품 조회/구매 시도 시 404(E001) 차단 확인
+### ============================================================
+
+### 2-1. 고객 1 로그인 (기대: 204 No Content, Set-Cookie: JSESSIONID 발급)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer1Id}}",
+  "password": "{{customer1Password}}"
+}
+
+### 2-2. 미입장 상태 상품 조회 우회 차단 (기대: 404, code=E001 - EntryGuardInterceptor 차단)
+GET {{host}}/api/popups/{{popupId}}/products
+
+### 2-3. 미입장 상태 모의 구매 우회 차단 (기대: 404, code=E001 - OrderService 입장 검증 차단)
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "demo-order-unentered",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 1
+    }
+  ]
+}
+
+
+### ============================================================
+### [필수 시나리오 3] 메인 해피패스
+### (입장 -> 폴링 -> 상품 조회 -> 모의 구매 -> 자동 EXITED)
+### ============================================================
+
+### 3-1. 대기 등록 / 즉시 입장 (기대: 200 OK, status="ACTIVE", expiresAt != null)
+POST {{host}}/api/popups/{{popupId}}/queue
+
+### 3-2. 대기 상태 폴링 조회 (기대: 200 OK, status="ACTIVE")
+GET {{host}}/api/popups/{{popupId}}/queue/status
+
+### 3-3. 상품 목록 조회 통과 (기대: 200 OK, 시드 상품 JSON 목록 반환)
+GET {{host}}/api/popups/{{popupId}}/products
+
+### 3-4. 모의 즉시 구매 (기대: 200 OK, orderId, totalPrice=16000)
+### -> 실행 직후 verify.sql 2번 쿼리로 DB 상태 대조!
+###    (stock: 10->8, orders: CONFIRMED, order_items 스냅샷, entry_ticket: EXITED)
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey1}}",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 2
+    }
+  ]
+}
+
+
+### ============================================================
+### [필수 시나리오 4] 구매 후 재접근 차단 & 멱등 재요청
+### ============================================================
+
+### 4-1. 구매 완료(EXITED) 후 상품 목록 재조회 차단 (기대: 403, code=E002)
+GET {{host}}/api/popups/{{popupId}}/products
+
+### 4-2. 같은 idempotencyKey로 모의 구매 재요청 (기대: 200 OK, 3-4와 동일한 orderId 반환)
+### -> verify.sql 2번 쿼리에서 stock=8, orders 건수 증가 없음 확인!
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey1}}",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 2
+    }
+  ]
+}
+
+### 4-3. 새 idempotencyKey로 재구매 시도 차단 (기대: 403, code=E002 - 이미 EXITED 상태)
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey2}}",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 1
+    }
+  ]
+}
+
+
+### ============================================================
+### [필수 시나리오 5] 로그아웃 세션 무효화
+### ============================================================
+
+### 5-1. 로그아웃 (기대: 204 No Content)
+POST {{host}}/api/auth/logout
+
+### 5-2. 로그아웃 직후 인증 필요 API 호출 차단 (기대: 401, code=C002)
+GET {{host}}/api/popups/{{popupId}}/queue/status
+
+
+### ============================================================
+### [확장 시나리오 6] 다중 고객 정원 초과 대기 & 퇴장 후 승격 (여유 시 진행)
+### [사전 조건] verify.sql 3번으로 테스트 데이터 초기화 후,
+###             application.yaml의 popupdrop.entry.max-capacity=1 로 재기동
+### ============================================================
+
+### 6-1. 고객 1 로그인 (기대: 204)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer1Id}}",
+  "password": "{{customer1Password}}"
+}
+
+### 6-2. 고객 1 입장 등록 -> 정원 1명 중 1등으로 즉시 입장 (기대: 200, status="ACTIVE")
+POST {{host}}/api/popups/{{popupId}}/queue
+
+### 6-3. 고객 2 로그인 -> 기존 세션 무효화 후 고객 2 세션으로 전환 (기대: 204)
+### (DB의 고객 1 ACTIVE 입장권은 그대로 유지됨)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer2Id}}",
+  "password": "{{customer2Password}}"
+}
+
+### 6-4. 고객 2 대기 등록 -> 정원 초과로 대기열 진입 (기대: 200, status="WAITING", peopleAhead=0)
+POST {{host}}/api/popups/{{popupId}}/queue
+
+### 6-5. 고객 2 WAITING 상태 상품 조회 차단 (기대: 403, code=E002)
+GET {{host}}/api/popups/{{popupId}}/products
+
+### 6-6. 고객 1 재로그인 (기대: 204)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer1Id}}",
+  "password": "{{customer1Password}}"
+}
+
+### 6-7. 고객 1 자발적 퇴장 (기대: 204 No Content)
+POST {{host}}/api/popups/{{popupId}}/queue/exit
+
+### 6-8. 고객 2 재로그인 (기대: 204)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer2Id}}",
+  "password": "{{customer2Password}}"
+}
+
+### 6-9. 고객 2 상태 폴링 -> 빈자리 승격 확인! (기대: 200, status="ACTIVE")
+GET {{host}}/api/popups/{{popupId}}/queue/status
+
+### 6-10. 고객 2 승격 후 상품 조회 통과 (기대: 200 OK)
+GET {{host}}/api/popups/{{popupId}}/products
+
+
+### ============================================================
+### [확장 시나리오 7] 멱등 키 충돌(409) & 재고 부족 롤백 (여유 시 진행)
+### [사전 조건] 시나리오 6에서 고객 2가 ACTIVE인 상태 & 고객 1의 orderKey1 주문이 존재하는 상태
+### ============================================================
+
+### 7-1. 고객 1 로그인 (기대: 204)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer1Id}}",
+  "password": "{{customer1Password}}"
+}
+
+### 7-2. 기존 idempotencyKey(orderKey1)에 다른 수량(3)으로 재요청 -> 충돌 (기대: 409 Conflict)
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey1}}",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 3
+    }
+  ]
+}
+
+### 7-3. 고객 2 로그인 (기대: 204)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer2Id}}",
+  "password": "{{customer2Password}}"
+}
+
+### 7-4. 남은 재고 초과 수량(99) 주문 시도 -> 재고 부족 거절 & 트랜잭션 롤백 (기대: 409)
+### -> verify.sql 2번 쿼리에서 고객 2의 entry_ticket이 EXITED로 바뀌지 않고 ACTIVE 유지 확인!
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey3}}",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 99
+    }
+  ]
+}
