@@ -1,50 +1,115 @@
-USE
-popupdrop;
+USE popupdrop;
 
-INSERT INTO member (id_name, name, email, password_hash, created_date, updated_date)
-SELECT 'demo_customer',
-       '시연 고객',
-       'demo.customer@example.com',
-       'DEMO_LOGIN_DISABLED',
-       UTC_TIMESTAMP(6),
-       UTC_TIMESTAMP(6) WHERE NOT EXISTS (
-    SELECT 1
-    FROM member
-    WHERE id_name = 'demo_customer'
-);
-
-SELECT id, id_name, name, email, role, created_date, updated_date
-FROM member
-WHERE id_name = 'demo_customer';
-
--- 시연용 팝업 등록
 SET @demo_now = UTC_TIMESTAMP(6);
-SET @popup_name = _utf8mb4'통합 시연용 팝업 2회차'
-    COLLATE utf8mb4_unicode_ci;
 
-INSERT INTO popup (name, start_datetime, end_datetime)
+-- 로컬 시연용 회원 비밀번호 해시
+SET @demo_password_hash =
+    '$2a$10$ebcb4560a4522a64910bbOepWr6AGwrQXIqzJ2tBs0Ny9crllzvLC';
+
+-- 시연 고객 1
+INSERT INTO member (
+    id_name, name, email, password_hash, role, created_date, updated_date
+)
 SELECT
-    @popup_name,
-    @demo_now - INTERVAL 1 HOUR,
-    @demo_now + INTERVAL 2 DAY
-WHERE NOT EXISTS (
-    SELECT 1
-    FROM popup
-    WHERE name = @popup_name
-   OR (start_datetime < @demo_now + INTERVAL 2 DAY
-  AND end_datetime > @demo_now - INTERVAL 1 HOUR)
+    'demo_customer',
+    '시연 고객1',
+    'demo.customer@example.com',
+    @demo_password_hash,
+    'CUSTOMER',
+    @demo_now,
+    @demo_now
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM member
+        WHERE id_name = 'demo_customer'
     );
 
--- 시연용 팝업 ID 조회
+-- 시연 고객 2
+INSERT INTO member (
+    id_name, name, email, password_hash, role, created_date, updated_date
+)
+SELECT
+    'demo_customer2',
+    '시연 고객2',
+    'demo.customer2@example.com',
+    @demo_password_hash,
+    'CUSTOMER',
+    @demo_now,
+    @demo_now
+    WHERE NOT EXISTS (
+    SELECT 1
+    FROM member
+    WHERE id_name = 'demo_customer2'
+);
+
+-- 기존 시연 회원의 로그인 비활성화 값 갱신
+UPDATE member
+SET password_hash = @demo_password_hash,
+    updated_date = @demo_now
+WHERE id_name IN ('demo_customer', 'demo_customer2')
+  AND role = 'CUSTOMER'
+  AND password_hash = 'DEMO_LOGIN_DISABLED';
+
+-- 시연 회원 확인
+SELECT id,
+       id_name,
+       name,
+       email,
+       role,
+       created_date,
+       updated_date
+FROM member
+WHERE id_name IN ('demo_customer', 'demo_customer2')
+ORDER BY id;
+-- 통합 테스트용 팝업 등록
+SET @popup_name = _utf8mb4'12월 16일 통합 테스트 팝업'
+    COLLATE utf8mb4_unicode_ci;
+
+SET @start_datetime = @demo_now;
+SET @end_datetime = @demo_now + INTERVAL 2 DAY;
+
+INSERT INTO popup (
+    name,
+    start_datetime,
+    end_datetime,
+    created_date,
+    updated_date
+)
+SELECT
+    @popup_name,
+    @start_datetime,
+    @end_datetime,
+    @demo_now,
+    @demo_now
+    WHERE NOT EXISTS (
+    SELECT 1
+    FROM popup
+    WHERE start_datetime < @end_datetime
+      AND end_datetime > @start_datetime
+);
+
+-- 판매 중인 시연용 팝업 ID 조회
 SET @popup_id = (
     SELECT id
     FROM popup
-    WHERE name = @popup_name
+    WHERE CAST(name AS BINARY) = CAST(@popup_name AS BINARY)
       AND start_datetime <= @demo_now
       AND @demo_now < end_datetime
+    ORDER BY id DESC
+    LIMIT 1
 );
 
-SELECT @popup_id;
+-- 팝업 생성 및 판매 상태 확인
+SELECT id,
+       name,
+       start_datetime,
+       end_datetime,
+       created_date,
+       updated_date,
+       (start_datetime <= @demo_now
+           AND @demo_now < end_datetime) AS is_open
+FROM popup
+WHERE id = @popup_id;
 
 -- 시연용 상품 등록
 INSERT INTO product (
