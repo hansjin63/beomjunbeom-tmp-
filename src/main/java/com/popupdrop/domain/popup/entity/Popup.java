@@ -1,5 +1,6 @@
 package com.popupdrop.domain.popup.entity;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 
 import com.popupdrop.global.entity.BaseTimeEntity;
@@ -51,5 +52,10 @@ public class Popup extends BaseTimeEntity {
 		popup.startDatetime = startDatetime;
 		popup.endDatetime = endDatetime;
 		return popup;
+	}
+
+	public boolean isOpen(Clock clock) {
+		LocalDateTime now = LocalDateTime.now(clock);
+		return !now.isBefore(startDatetime) && now.isBefore(endDatetime);
 	}
 }
