@@ -76,4 +76,36 @@ public class ProductControllerTest {
 
 		verify(service).getProducts(3L);
 	}
+
+	@Test
+	@DisplayName("판매 기간이 아닌 팝업의 상품을 요청하면 409를 반환한다")
+	void returnsConflictWhenPopupIsNotOpen() throws Exception {
+		// given
+		when(service.getProducts(3L))
+			.thenThrow(new BusinessException(ErrorCode.POPUP_NOT_OPEN));
+
+		// when, then
+		mockMvc.perform(get("/api/popups/3/products")
+				.sessionAttr(SessionConst.LOGIN_MEMBER_ID, 12L))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("P002"));
+
+		verify(service).getProducts(3L);
+	}
+
+	@Test
+	@DisplayName("조회할 상품이 없으면 200과 빈 배열을 반환한다")
+	void returnsEmptyListWhenNoProductsExist() throws Exception {
+		// given
+		when(service.getProducts(3L)).thenReturn(List.of());
+
+		// when, then
+		mockMvc.perform(get("/api/popups/3/products")
+				.sessionAttr(SessionConst.LOGIN_MEMBER_ID, 12L))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$").isArray())
+			.andExpect(jsonPath("$").isEmpty());
+
+		verify(service).getProducts(3L);
+	}
 }
