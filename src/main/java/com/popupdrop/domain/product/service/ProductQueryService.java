@@ -18,7 +18,7 @@ public class ProductQueryService {
 
 	private final PopupRepository popupRepository;
 
-	public List<ProductListItemResponse> getProducts(Long popupId, Long memberId) {
+	public List<ProductListItemResponse> getProducts(Long popupId) {
 		Popup popup = popupRepository.findById(popupId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
 

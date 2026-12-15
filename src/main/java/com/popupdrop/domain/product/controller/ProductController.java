@@ -29,6 +29,6 @@ public class ProductController {
 		if (memberId == null){
 			throw new BusinessException(ErrorCode.UNAUTHORIZED);
 		}
-		return productQueryService.getProducts(popupId, memberId);
+		return productQueryService.getProducts(popupId);
 	}
 }

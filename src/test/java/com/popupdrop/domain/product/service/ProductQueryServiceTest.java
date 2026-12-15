@@ -31,7 +31,7 @@ public class ProductQueryServiceTest {
 		when(popupRepository.findById(1000L)).thenReturn(Optional.empty());
 
 		// when, then
-		assertThatThrownBy(() -> service.getProducts(1000L, 12L))
+		assertThatThrownBy(() -> service.getProducts(1000L))
 			.isInstanceOfSatisfying(BusinessException.class, e ->
 				assertThat(e.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
 

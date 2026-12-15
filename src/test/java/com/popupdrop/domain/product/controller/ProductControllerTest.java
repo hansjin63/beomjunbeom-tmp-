@@ -48,7 +48,7 @@ public class ProductControllerTest {
 	void returnsProductsWhenLoggedIn() throws Exception {
 		// given
 		var item = new ProductListItemResponse(7L, "팝업 스티커", 3000, null);
-		when(service.getProducts(3L, 12L)).thenReturn(List.of(item));
+		when(service.getProducts(3L)).thenReturn(List.of(item));
 
 		// when, then
 		mockMvc.perform(get("/api/popups/3/products")
@@ -58,20 +58,22 @@ public class ProductControllerTest {
 			.andExpect(jsonPath("$[0].name").value("팝업 스티커"))
 			.andExpect(jsonPath("$[0].price").value(3000));
 
-		verify(service).getProducts(3L, 12L);
+		verify(service).getProducts(3L);
 	}
 
 	@Test
-	@DisplayName("상품 조회 서비스가 접근을 거절하면 403을 반환한다")
-	void returnsForbiddenWhenServiceDeniesAccess() throws Exception {
+	@DisplayName("존재하지 않는 팝업의 상품을 요청하면 404를 반환한다")
+	void returnsNotFoundWhenPopupDoesNotExist() throws Exception {
 		// given
-		when(service.getProducts(3L, 12L)).thenThrow(new BusinessException(ErrorCode.FORBIDDEN));
+		when(service.getProducts(3L))
+			.thenThrow(new BusinessException(ErrorCode.NOT_FOUND));
 
 		// when, then
 		mockMvc.perform(get("/api/popups/3/products")
 				.sessionAttr(SessionConst.LOGIN_MEMBER_ID, 12L))
-			.andExpect(status().isForbidden());
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("C004"));
 
-		verify(service).getProducts(3L, 12L);
+		verify(service).getProducts(3L);
 	}
 }
