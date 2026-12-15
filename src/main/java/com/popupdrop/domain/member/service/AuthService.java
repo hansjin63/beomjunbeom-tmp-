@@ -2,6 +2,7 @@ package com.popupdrop.domain.member.service;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.popupdrop.domain.member.dto.LoginRequest;
 import com.popupdrop.domain.member.entity.Member;
@@ -19,6 +20,7 @@ public class AuthService {
 	private final PasswordEncoder passwordEncoder;
 	private static final String LOGIN_FAILED_MESSAGE = "아이디 또는 비밀번호가 올바르지 않습니다.";
 
+	@Transactional(readOnly = true)
 	public Long login(LoginRequest request){
 		Member member = memberRepository.findByIdName(request.idName())
 			.orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED, LOGIN_FAILED_MESSAGE));
