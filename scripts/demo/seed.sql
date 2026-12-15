@@ -139,12 +139,49 @@ SELECT
         AND name = '아크릴 키링'
   );
 
+-- 시연용 상품 ID 조회
+SET @product_id = (
+    SELECT id
+    FROM product
+    WHERE popup_id = @popup_id
+      AND name = '아크릴 키링'
+    ORDER BY id
+    LIMIT 1
+);
+
+-- 상품 초기 재고 10개 등록
+INSERT INTO stock (
+    product_id,
+    quantity,
+    created_date,
+    updated_date
+)
 SELECT
-    p.id AS popup_id,
-    p.name AS popup_name,
-    pr.id AS product_id,
-    pr.name AS product_name,
-    pr.price
+    @product_id,
+    10,
+    @demo_now,
+    @demo_now
+    WHERE @product_id IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1
+      FROM stock
+      WHERE product_id = @product_id
+  );
+
+-- 팝업, 상품, 재고 연결 확인
+SELECT p.id AS popup_id,
+       p.name AS popup_name,
+       p.start_datetime,
+       p.end_datetime,
+       (p.start_datetime <= @demo_now
+           AND @demo_now < p.end_datetime) AS is_open,
+       pr.id AS product_id,
+       pr.name AS product_name,
+       pr.price,
+       s.id AS stock_id,
+       s.quantity
 FROM popup p
-         JOIN product pr ON p.id = pr.popup_id
-WHERE p.id = @popup_id;
+         JOIN product pr ON pr.popup_id = p.id
+         JOIN stock s ON s.product_id = pr.id
+WHERE p.id = @popup_id
+  AND pr.id = @product_id;
