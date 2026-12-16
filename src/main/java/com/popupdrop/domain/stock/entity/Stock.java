@@ -41,4 +41,14 @@ public class Stock extends BaseTimeEntity {
 		stock.quantity = quantity;
 		return stock;
 	}
+
+	public void decrease(int amount) {
+		if (amount <= 0) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+		if (quantity < amount) {
+			throw new BusinessException(ErrorCode.INSUFFICIENT_STOCK);
+		}
+		quantity -= amount;
+	}
 }

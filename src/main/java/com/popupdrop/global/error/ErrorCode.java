@@ -19,7 +19,9 @@ public enum ErrorCode {
 	TICKET_NOT_ACTIVE(HttpStatus.FORBIDDEN, "E002", "현재 입장중인 상태가 아닙니다"),
 	TICKET_EXPIRED(HttpStatus.FORBIDDEN, "E003", "입장권의 유효기간이 만료되었습니다"),
 	POPUP_NOT_FOUND(HttpStatus.NOT_FOUND, "P001", "존재하지 않는 팝업입니다"),
-	POPUP_NOT_OPEN(HttpStatus.CONFLICT, "P002", "현재 팝업 판매 기간이 아닙니다");
+	POPUP_NOT_OPEN(HttpStatus.CONFLICT, "P002", "현재 팝업 판매 기간이 아닙니다"),
+
+	INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "O001", "상품 재고가 부족합니다");
 
 	private final HttpStatus status;
 	private final String code;
