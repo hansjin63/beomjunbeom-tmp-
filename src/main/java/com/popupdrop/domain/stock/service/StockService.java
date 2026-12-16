@@ -1,5 +1,8 @@
 package com.popupdrop.domain.stock.service;
 
+import java.util.Map;
+import java.util.TreeMap;
+
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -17,6 +20,16 @@ import lombok.RequiredArgsConstructor;
 public class StockService {
 
 	private final StockRepository stockRepository;
+
+	@Transactional
+	public void decreaseStocks(Map<Long, Integer> quantitiesByProductId) {
+		// 장바구니 순서와 무관하게 상품 ID 오름차순으로 재고 행을 잠근다.
+		for (var item : new TreeMap<>(quantitiesByProductId).entrySet()) {
+			Stock stock = stockRepository.findByProductIdForUpdate(item.getKey())
+				.orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+			stock.decrease(item.getValue());
+		}
+	}
 
 	@Transactional
 	public void createStock(Long productId, int quantity) {
