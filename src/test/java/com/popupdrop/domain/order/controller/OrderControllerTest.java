@@ -93,6 +93,17 @@ class OrderControllerTest {
 	}
 
 	@Test
+	@DisplayName("재고가 부족하면 409와 O001을 반환한다")
+	void reportsInsufficientStock() throws Exception {
+		when(service.purchase(eq(12L), any(OrderCreateRequest.class)))
+			.thenThrow(new BusinessException(ErrorCode.INSUFFICIENT_STOCK));
+		mockMvc.perform(order(REQUEST).sessionAttr(SessionConst.LOGIN_MEMBER_ID, 12L))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("O001"))
+			.andExpect(jsonPath("$.message").value("상품 재고가 부족합니다"));
+	}
+
+	@Test
 	@DisplayName("신규 주문 처리 준비 중에는 서비스의 주문 처리 불가 응답을 전달한다")
 	void reportsUnavailableWithoutService() throws Exception {
 		when(service.purchase(eq(12L), any(OrderCreateRequest.class)))
