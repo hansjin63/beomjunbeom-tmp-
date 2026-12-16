@@ -15,9 +15,16 @@ public enum ErrorCode {
 	NOT_FOUND(HttpStatus.NOT_FOUND, "C004", "요청한 리소스를 찾을 수 없습니다"),
 	CONFLICT(HttpStatus.CONFLICT, "C005", "요청이 현재 상태와 충돌합니다"),
 	INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "C006", "서버 내부 오류가 발생했습니다"),
+<<<<<<< HEAD
+	POPUP_NOT_FOUND(HttpStatus.NOT_FOUND, "P001", "존재하지 않는 팝업입니다"),
 	TICKET_NOT_FOUND(HttpStatus.NOT_FOUND, "E001", "유효한 입장권이 없습니다"),
 	TICKET_NOT_ACTIVE(HttpStatus.FORBIDDEN, "E002", "현재 입장중인 상태가 아닙니다"),
 	TICKET_EXPIRED(HttpStatus.FORBIDDEN, "E003", "입장권의 유효기간이 만료되었습니다");
+=======
+
+	POPUP_NOT_FOUND(HttpStatus.NOT_FOUND, "P001", "존재하지 않는 팝업입니다"),
+	POPUP_NOT_OPEN(HttpStatus.CONFLICT, "P002", "현재 팝업 판매 기간이 아닙니다");
+>>>>>>> ac317b5cf7fc714d90784aa00ce774a2f87727b2
 
 	private final HttpStatus status;
 	private final String code;

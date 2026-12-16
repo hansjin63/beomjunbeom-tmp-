@@ -18,6 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.popupdrop.domain.entry.dto.EntryStatusResponse;
 import com.popupdrop.domain.entry.entity.EntryStatus;
+import com.popupdrop.domain.popup.entity.Popup;
+import com.popupdrop.domain.popup.repository.PopupRepository;
 import com.popupdrop.global.error.BusinessException;
 import com.popupdrop.global.error.ErrorCode;
 
@@ -34,7 +36,11 @@ class EntryServiceTest {
 
 	@Autowired
 	private EntryService entryService;
-	private Long popupId = 1L;
+
+	@Autowired
+	private PopupRepository popupRepository;
+
+	private Long popupId;
 
 	@MockitoBean
 	private Clock clock;
@@ -55,6 +61,9 @@ class EntryServiceTest {
 	@BeforeEach
 	void setup() {
 		setClock(start);
+		Popup popup = Popup.create("임시팝업", start, start.plusHours(1));
+		Popup savedPopup = popupRepository.save(popup);
+		popupId = savedPopup.getId();
 	}
 
 	@Test
@@ -151,7 +160,7 @@ class EntryServiceTest {
 		entryService.markExited(popupId, 101L);
 		assertValidateFails(101L, ErrorCode.TICKET_NOT_ACTIVE);
 		assertValidateFails(103L, ErrorCode.TICKET_NOT_ACTIVE);
-		
+
 		entryService.getQueueStatus(popupId, 103L);
 		assertThatCode(() -> entryService.validateActive(popupId, 103L)).doesNotThrowAnyException();
 	}

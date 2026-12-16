@@ -14,6 +14,7 @@ import com.popupdrop.domain.entry.dto.EntryStatusResponse;
 import com.popupdrop.domain.entry.entity.EntryStatus;
 import com.popupdrop.domain.entry.entity.EntryTicket;
 import com.popupdrop.domain.entry.repository.EntryTicketRepository;
+import com.popupdrop.domain.popup.repository.PopupRepository;
 import com.popupdrop.global.error.BusinessException;
 import com.popupdrop.global.error.ErrorCode;
 
@@ -23,6 +24,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class EntryService {
 	private final EntryTicketRepository entryTicketRepository;
+	private final PopupRepository popupRepository;
 	private final Clock clock;
 
 	@Value("${popupdrop.entry.max-capacity}")
@@ -85,6 +87,11 @@ public class EntryService {
 
 	}
 
+	private void lockPopup(Long popupId) {
+		popupRepository.findByIdForUpdate(popupId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.POPUP_NOT_FOUND));
+	}
+
 	/*
 	트랙 B(구매 직전) · 트랙 C(상품 조회 가드) 호출용
 	TICKET_NOT_FOUND(E001), TICKET_NOT_ACTIVE(E002), TICKET_EXPIRED(E003) 예외 조건
@@ -113,6 +120,7 @@ public class EntryService {
 	*/
 	@Transactional
 	public EntryStatusResponse enterQueue(Long popupId, Long memberId) {
+		lockPopup(popupId);
 		LocalDateTime now = LocalDateTime.now(clock);
 		expireOverdueTickets(popupId, now);
 		promoteWaitingTickets(popupId, now);
@@ -142,6 +150,7 @@ public class EntryService {
 	*/
 	@Transactional
 	public EntryStatusResponse getQueueStatus(Long popupId, Long memberId) {
+		lockPopup(popupId);
 		LocalDateTime now = LocalDateTime.now(clock);
 		expireOverdueTickets(popupId, now);
 		promoteWaitingTickets(popupId, now);
