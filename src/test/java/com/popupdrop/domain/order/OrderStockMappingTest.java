@@ -1,9 +1,8 @@
 package com.popupdrop.domain.order;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.when;
-import static org.springframework.test.util.ReflectionTestUtils.setField;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.util.ReflectionTestUtils.*;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
@@ -12,7 +11,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -124,12 +122,7 @@ class OrderStockMappingTest {
 		when(auditDateTimeProvider.getNow()).thenReturn(Optional.of(CREATED_AT));
 		Orders order = persistOrder();
 
-		OrderItem item = BeanUtils.instantiateClass(OrderItem.class);
-		setField(item, "orderId", order.getId());
-		setField(item, "productId", PRODUCT_ID);
-		setField(item, "productName", "팝업 키링");
-		setField(item, "unitPrice", 6000);
-		setField(item, "quantity", 2);
+		OrderItem item = OrderItem.create(order.getId(), PRODUCT_ID, "팝업 키링", 6000, 2);
 		orderItemRepository.saveAndFlush(item);
 		entityManager.clear();
 
@@ -243,13 +236,7 @@ class OrderStockMappingTest {
 	}
 
 	private Orders persistOrder(long memberId, String requestKey) {
-		Orders order = BeanUtils.instantiateClass(Orders.class);
-		setField(order, "memberId", memberId);
-		setField(order, "idempotencyKey", requestKey);
-		setField(order, "address", "서울시 테스트로 1");
-		setField(order, "orderedAt", CREATED_AT);
-		setField(order, "state", OrderState.CONFIRMED);
-		setField(order, "totalPrice", 12000);
+		Orders order = Orders.create(memberId, requestKey, 12000, "서울시 테스트로 1", CREATED_AT);
 		return orderRepository.save(order);
 	}
 }
