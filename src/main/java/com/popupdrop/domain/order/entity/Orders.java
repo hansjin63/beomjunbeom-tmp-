@@ -6,6 +6,8 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import com.popupdrop.global.entity.BaseTimeEntity;
+import com.popupdrop.global.error.BusinessException;
+import com.popupdrop.global.error.ErrorCode;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -55,4 +57,42 @@ public class Orders extends BaseTimeEntity {
 	// TODO(#29): 회원 테이블에 DB 외래 키를 연결한다.
 	@Column(name = "member_id", nullable = false)
 	private Long memberId;
+
+	private static void checkValid(int input) {
+		if (input < 0) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+	}
+
+	private static void checkValid(Long input) {
+		if (input == null || input <= 0) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+	}
+
+	private static void checkValid(String input) {
+		if (input == null || input.isBlank()) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+	}
+
+	public static Orders create(Long memberId, String idempotencyKey, int totalPrice, String address,
+		LocalDateTime orderedAt) {
+		checkValid(memberId);
+		checkValid(idempotencyKey);
+		checkValid(totalPrice);
+		checkValid(address);
+		if (idempotencyKey.length() > 100 || address.length() > 255 || orderedAt == null) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+		Orders orders = new Orders();
+		orders.memberId = memberId;
+		orders.idempotencyKey = idempotencyKey;
+		orders.totalPrice = totalPrice;
+		orders.address = address;
+		orders.orderedAt = orderedAt;
+		orders.state = OrderState.CONFIRMED;
+		orders.canceledDatetime = null;
+		return orders;
+	}
 }
