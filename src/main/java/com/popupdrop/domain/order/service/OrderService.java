@@ -1,5 +1,7 @@
 package com.popupdrop.domain.order.service;
 
+import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -15,8 +17,11 @@ import com.popupdrop.domain.order.entity.OrderItem;
 import com.popupdrop.domain.order.entity.Orders;
 import com.popupdrop.domain.order.repository.OrderItemRepository;
 import com.popupdrop.domain.order.repository.OrderRepository;
+import com.popupdrop.domain.order.service.NewOrderProcessor.Line;
 import com.popupdrop.domain.popup.entity.Popup;
+import com.popupdrop.domain.product.entity.Product;
 import com.popupdrop.domain.product.repository.ProductRepository;
+import com.popupdrop.domain.stock.service.StockService;
 import com.popupdrop.global.error.BusinessException;
 import com.popupdrop.global.error.ErrorCode;
 
@@ -31,6 +36,8 @@ public class OrderService {
 	private final OrderRepository orderRepository;
 	private final OrderItemRepository orderItemRepository;
 	private final ProductRepository productRepository;
+	private final StockService stockService;
+	private final Clock clock;
 	private final EntityManager entityManager;
 	private final Optional<NewOrderProcessor> newOrderProcessor;
 
@@ -45,15 +52,47 @@ public class OrderService {
 		// TODO(#33): 회차 단위 직렬화의 대기 시간을 측정하고 더 좁은 잠금 범위를 검토한다.
 		Popup popup = entityManager.find(Popup.class, request.popupId(), LockModeType.PESSIMISTIC_WRITE);
 		if (popup == null) {
-			throw new BusinessException(ErrorCode.NOT_FOUND);
+			throw new BusinessException(ErrorCode.POPUP_NOT_FOUND);
 		}
 		Optional<Orders> committed = orderRepository.findByMemberIdAndIdempotencyKey(memberId,
 			request.idempotencyKey());
 		if (committed.isPresent()) {
 			return replay(committed.get(), request);
 		}
-		return newOrderProcessor.orElseThrow(() -> new BusinessException(ErrorCode.ORDER_UNAVAILABLE))
-			.create(memberId, popup, request);
+		NewOrderProcessor processor = newOrderProcessor.orElseThrow(
+			() -> new BusinessException(ErrorCode.ORDER_UNAVAILABLE));
+		processor.validateActive(popup.getId(), memberId);
+		if (!popup.isOpen(clock)) {
+			throw new BusinessException(ErrorCode.POPUP_NOT_OPEN);
+		}
+
+		Map<Long, Integer> quantities = requestedQuantities(request);
+		List<Product> products = productRepository.findAllById(quantities.keySet());
+		if (products.size() != quantities.size()) {
+			throw new BusinessException(ErrorCode.NOT_FOUND);
+		}
+		List<Line> lines = new ArrayList<>();
+		long total = 0;
+		for (Product product : products) {
+			if (!popup.getId().equals(product.getPopupId())) {
+				throw new BusinessException(ErrorCode.NOT_FOUND);
+			}
+			int quantity = quantities.get(product.getId());
+			total += (long)product.getPrice() * quantity;
+			if (total > Integer.MAX_VALUE) {
+				throw new BusinessException(ErrorCode.INVALID_INPUT);
+			}
+			lines.add(new Line(product.getId(), product.getName(), product.getPrice(), quantity));
+		}
+
+		stockService.decreaseStocks(quantities);
+		Long orderId = processor.saveAndExit(memberId, request, (int)total, lines);
+		return new OrderCreateResponse(orderId, (int)total);
+	}
+
+	private Map<Long, Integer> requestedQuantities(OrderCreateRequest request) {
+		return request.items().stream()
+			.collect(Collectors.toMap(OrderCreateRequest.Item::productId, OrderCreateRequest.Item::quantity));
 	}
 
 	private OrderCreateResponse replay(Orders order, OrderCreateRequest request) {
@@ -64,9 +103,7 @@ public class OrderService {
 		List<OrderItem> items = orderItemRepository.findAllByOrderId(order.getId());
 		Map<Long, Integer> quantities = items.stream()
 			.collect(Collectors.toMap(OrderItem::getProductId, OrderItem::getQuantity));
-		Map<Long, Integer> requested = request.items().stream()
-			.collect(Collectors.toMap(OrderCreateRequest.Item::productId, OrderCreateRequest.Item::quantity));
-		if (items.isEmpty() || !quantities.equals(requested)) {
+		if (items.isEmpty() || !quantities.equals(requestedQuantities(request))) {
 			throw new BusinessException(ErrorCode.CONFLICT);
 		}
 
