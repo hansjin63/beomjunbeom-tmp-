@@ -1,5 +1,8 @@
 package com.popupdrop.domain.order.entity;
 
+import com.popupdrop.global.error.BusinessException;
+import com.popupdrop.global.error.ErrorCode;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -38,4 +41,39 @@ public class OrderItem {
 	// TODO(#29): 상품 테이블에 DB 외래 키를 연결한다.
 	@Column(name = "product_id", nullable = false)
 	private Long productId;
+
+	private static void checkValid(int input) {
+		if (input < 0) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+	}
+
+	private static void checkValid(Long input) {
+		if (input == null || input <= 0) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+	}
+
+	private static void checkValid(String input) {
+		if (input == null || input.isBlank()) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+	}
+
+	public static OrderItem create(Long orderId, Long productId, String productName, int unitPrice, int quantity) {
+		checkValid(orderId);
+		checkValid(productId);
+		checkValid(productName);
+		checkValid(unitPrice);
+		if (quantity <= 0 || productName.length() > 100) {
+			throw new BusinessException(ErrorCode.INVALID_INPUT);
+		}
+		OrderItem orderItem = new OrderItem();
+		orderItem.orderId = orderId;
+		orderItem.productId = productId;
+		orderItem.productName = productName;
+		orderItem.unitPrice = unitPrice;
+		orderItem.quantity = quantity;
+		return orderItem;
+	}
 }
