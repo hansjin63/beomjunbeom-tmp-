@@ -21,8 +21,7 @@ public enum ErrorCode {
 	POPUP_NOT_FOUND(HttpStatus.NOT_FOUND, "P001", "존재하지 않는 팝업입니다"),
 	POPUP_NOT_OPEN(HttpStatus.CONFLICT, "P002", "현재 팝업 판매 기간이 아닙니다"),
 
-	INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "O001", "상품 재고가 부족합니다"),
-	ORDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "O900", "현재 주문을 처리할 수 없습니다");
+	INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "O001", "상품 재고가 부족합니다");
 
 	private final HttpStatus status;
 	private final String code;

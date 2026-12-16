@@ -103,17 +103,6 @@ class OrderControllerTest {
 			.andExpect(jsonPath("$.message").value("상품 재고가 부족합니다"));
 	}
 
-	@Test
-	@DisplayName("신규 주문 처리 준비 중에는 서비스의 주문 처리 불가 응답을 전달한다")
-	void reportsUnavailableWithoutService() throws Exception {
-		when(service.purchase(eq(12L), any(OrderCreateRequest.class)))
-			.thenThrow(new BusinessException(ErrorCode.ORDER_UNAVAILABLE));
-		mockMvc.perform(order(REQUEST).sessionAttr(SessionConst.LOGIN_MEMBER_ID, 12L))
-			.andExpect(status().isServiceUnavailable())
-			.andExpect(jsonPath("$.code").value("O900"))
-			.andExpect(jsonPath("$.message").value("현재 주문을 처리할 수 없습니다"));
-	}
-
 	private void assertInvalid(String body) throws Exception {
 		mockMvc.perform(order(body).sessionAttr(SessionConst.LOGIN_MEMBER_ID, 12L))
 			.andExpect(status().isBadRequest())

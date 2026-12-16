@@ -2,12 +2,8 @@ package com.popupdrop.domain.order.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -25,14 +21,22 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
+import com.popupdrop.domain.entry.entity.EntryStatus;
+import com.popupdrop.domain.entry.entity.EntryTicket;
+import com.popupdrop.domain.entry.repository.EntryTicketRepository;
+import com.popupdrop.domain.entry.service.EntryService;
 import com.popupdrop.domain.member.entity.Member;
 import com.popupdrop.domain.member.repository.MemberRepository;
 import com.popupdrop.domain.order.dto.OrderCreateRequest;
 import com.popupdrop.domain.order.dto.OrderCreateRequest.Item;
 import com.popupdrop.domain.order.dto.OrderCreateResponse;
-import com.popupdrop.domain.order.service.NewOrderProcessor.Line;
+import com.popupdrop.domain.order.entity.OrderItem;
+import com.popupdrop.domain.order.entity.OrderState;
+import com.popupdrop.domain.order.entity.Orders;
+import com.popupdrop.domain.order.repository.OrderItemRepository;
+import com.popupdrop.domain.order.repository.OrderRepository;
 import com.popupdrop.domain.popup.entity.Popup;
 import com.popupdrop.domain.popup.repository.PopupRepository;
 import com.popupdrop.domain.product.entity.Product;
@@ -41,6 +45,8 @@ import com.popupdrop.domain.stock.repository.StockRepository;
 import com.popupdrop.domain.stock.service.StockService;
 import com.popupdrop.global.error.BusinessException;
 import com.popupdrop.global.error.ErrorCode;
+
+import jakarta.persistence.EntityManager;
 
 @SpringBootTest
 class OrderIdempotencyTest {
@@ -61,8 +67,18 @@ class OrderIdempotencyTest {
 	private JdbcTemplate jdbc;
 	@Autowired
 	private Clock clock;
-	@MockitoBean
-	private NewOrderProcessor processor;
+	@Autowired
+	private EntryTicketRepository tickets;
+	@Autowired
+	private OrderRepository orders;
+	@Autowired
+	private OrderItemRepository orderItems;
+	@Autowired
+	private EntityManager entityManager;
+	@MockitoSpyBean
+	private EntryService entryService;
+
+	private Long ticketId;
 
 	private Long memberId;
 	private Long popupId;
@@ -81,25 +97,83 @@ class OrderIdempotencyTest {
 		stockService.createStock(first.productId(), 10);
 		stockService.createStock(second.productId(), 10);
 		request = new OrderCreateRequest(popupId, "retry-key", "서울", List.of(first, second));
-		when(processor.saveAndExit(eq(memberId), eq(request), anyInt(), any()))
-			.thenAnswer(call -> savePurchase(call.getArgument(2), call.getArgument(3)));
+		EntryTicket ticket = new EntryTicket(popupId, memberId, 1L, now);
+		ticket.enter(now, now.plusMinutes(10));
+		ticketId = tickets.save(ticket).getId();
 	}
 
-	// #42 연동 전까지 주문 저장만 JDBC로 대체하고 실제 서비스가 계산한 스냅샷을 기록한다.
-	private Long savePurchase(int totalPrice, List<Line> lines) {
-		LocalDateTime now = LocalDateTime.now(clock);
-		jdbc.update("""
-			INSERT INTO orders (member_id, idempotency_key, address, total_price, state, ordered_at, created_date, updated_date)
-			VALUES (?, ?, ?, ?, 'CONFIRMED', ?, ?, ?)
-			""", memberId, request.idempotencyKey(), request.address(), totalPrice, now, now, now);
-		Long orderId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
-		for (Line line : lines) {
-			jdbc.update("""
-				INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity)
-				VALUES (?, ?, ?, ?, ?)
-				""", orderId, line.productId(), line.productName(), line.unitPrice(), line.quantity());
+	@Test
+	@DisplayName("구매 시 주문과 상품별 스냅샷을 저장하고 구매자만 퇴장한다")
+	void confirmsPurchaseAndExitsBuyerOnly() {
+		Long otherId = members.save(Member.createCustomer("다른 회원", "other33@example.com", "other33",
+			"test-hash", null, null, null)).getId();
+		try {
+			LocalDateTime now = LocalDateTime.now(clock);
+			EntryTicket other = new EntryTicket(popupId, otherId, 2L, now);
+			other.enter(now, now.plusMinutes(10));
+			Long otherTicketId = tickets.save(other).getId();
+
+			OrderCreateResponse result = service.purchase(memberId, request);
+
+			Orders order = orders.findById(result.orderId()).orElseThrow();
+			assertThat(order.getState()).isEqualTo(OrderState.CONFIRMED);
+			assertThat(order.getMemberId()).isEqualTo(memberId);
+			assertThat(order.getAddress()).isEqualTo(request.address());
+			assertThat(order.getTotalPrice()).isEqualTo(19000);
+			assertThat(order.getOrderedAt()).isBetween(now.withNano(0), LocalDateTime.now(clock).plusSeconds(1));
+			assertThat(orderItems.findAllByOrderId(order.getId()))
+				.extracting(OrderItem::getProductId, OrderItem::getProductName, OrderItem::getUnitPrice,
+					OrderItem::getQuantity)
+				.containsExactlyInAnyOrder(tuple(first.productId(), "키링", 8000, 2),
+					tuple(second.productId(), "스티커", 3000, 1));
+			assertThat(ticketStatus()).isEqualTo(EntryStatus.EXITED);
+			assertThat(tickets.findById(otherTicketId).orElseThrow().getStatus()).isEqualTo(EntryStatus.ACTIVE);
+		} finally {
+			jdbc.update("DELETE FROM entry_ticket WHERE popup_id = ? AND member_id = ?", popupId, otherId);
+			members.deleteById(otherId);
 		}
-		return orderId;
+	}
+
+	private EntryStatus ticketStatus() {
+		return tickets.findById(ticketId).orElseThrow().getStatus();
+	}
+
+	@Test
+	@DisplayName("입장권이 없으면 재고 차감과 주문 생성을 거절한다")
+	void rejectsMissingTicket() {
+		tickets.deleteById(ticketId);
+		assertRejected(request, ErrorCode.TICKET_NOT_FOUND);
+	}
+
+	@Test
+	@DisplayName("구매 후 다른 키로 다시 주문하면 퇴장한 입장권으로 구매할 수 없다")
+	void rejectsExitedTicket() {
+		service.purchase(memberId, request);
+		OrderCreateRequest next = new OrderCreateRequest(popupId, "new-key", request.address(), request.items());
+		assertThatThrownBy(() -> service.purchase(memberId, next))
+			.isInstanceOfSatisfying(BusinessException.class,
+				e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.TICKET_NOT_ACTIVE));
+		assertSinglePurchase();
+	}
+
+	@Test
+	@DisplayName("만료된 입장권으로는 구매할 수 없다")
+	void rejectsExpiredTicket() {
+		tickets.deleteById(ticketId);
+		LocalDateTime now = LocalDateTime.now(clock);
+		EntryTicket expired = new EntryTicket(popupId, memberId, 1L, now.minusMinutes(11));
+		expired.enter(now.minusMinutes(11), now.minusMinutes(1));
+		ticketId = tickets.save(expired).getId();
+		assertThat(tickets.findById(ticketId).orElseThrow().isExpired(now)).isTrue();
+		assertRejected(request, ErrorCode.TICKET_EXPIRED);
+	}
+
+	@Test
+	@DisplayName("두 번째 상품 재고가 부족하면 첫 번째 상품 재고도 복구하고 입장을 유지한다")
+	void rejectsInsufficientStock() {
+		assertRejected(new OrderCreateRequest(popupId, "short", "서울",
+			List.of(first, new Item(second.productId(), 11))), ErrorCode.INSUFFICIENT_STOCK);
+		assertThat(ticketStatus()).isEqualTo(EntryStatus.ACTIVE);
 	}
 
 	@Test
@@ -140,13 +214,22 @@ class OrderIdempotencyTest {
 	}
 
 	@Test
-	@DisplayName("주문 저장 후 실패하면 주문과 재고 차감이 함께 롤백된다")
+	@DisplayName("퇴장 처리 후 예외가 발생하면 입장권, 주문, 주문상품, 재고가 모두 롤백된다")
 	void rollsBackPurchase() {
+		List<Long> orderIds = new ArrayList<>();
 		doAnswer(call -> {
-			savePurchase(call.getArgument(2), call.getArgument(3));
+			call.callRealMethod();
+			entityManager.flush();
+			Orders order = orders.findByMemberIdAndIdempotencyKey(memberId, request.idempotencyKey()).orElseThrow();
+			orderIds.add(order.getId());
+			assertThat(orderItems.findAllByOrderId(order.getId())).hasSize(2);
+			assertThat(ticketStatus()).isEqualTo(EntryStatus.EXITED);
 			throw new BusinessException(ErrorCode.CONFLICT);
-		}).when(processor).saveAndExit(eq(memberId), eq(request), anyInt(), any());
+		}).when(entryService).markExited(popupId, memberId);
+
 		assertRejected(request, ErrorCode.CONFLICT);
+		assertThat(orderItems.findAllByOrderId(orderIds.getFirst())).isEmpty();
+		assertThat(ticketStatus()).isEqualTo(EntryStatus.ACTIVE);
 	}
 
 	private void assertRejected(OrderCreateRequest input, ErrorCode code) {
@@ -164,6 +247,7 @@ class OrderIdempotencyTest {
 			jdbc.update("DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE member_id = ?)",
 				memberId);
 			jdbc.update("DELETE FROM orders WHERE member_id = ?", memberId);
+			jdbc.update("DELETE FROM entry_ticket WHERE member_id = ? AND popup_id = ?", memberId, popupId);
 			members.deleteById(memberId);
 		}
 		if (popupId != null) {
@@ -182,8 +266,7 @@ class OrderIdempotencyTest {
 			List.of(second, first));
 		assertThat(service.purchase(memberId, reordered)).isEqualTo(original);
 		assertThat(original.totalPrice()).isEqualTo(19000);
-		verify(processor).validateActive(popupId, memberId);
-		verify(processor).saveAndExit(eq(memberId), eq(request), eq(19000), any());
+		assertSinglePurchase();
 	}
 
 	@Test
@@ -195,8 +278,7 @@ class OrderIdempotencyTest {
 		assertConflict(popupId, "서울", List.of(first));
 		assertConflict(popupId, "서울", List.of(new Item(first.productId(), 3), second));
 		assertConflict(popupId, "서울", List.of(first, new Item(second.productId() + 1, 1)));
-		verify(processor).validateActive(popupId, memberId);
-		verify(processor).saveAndExit(eq(memberId), eq(request), eq(19000), any());
+		assertSinglePurchase();
 	}
 
 	private void assertConflict(Long popup, String address, List<Item> items) {
@@ -225,8 +307,11 @@ class OrderIdempotencyTest {
 				assertThat(call.get(20, TimeUnit.SECONDS)).isEqualTo(original);
 			}
 		}
-		verify(processor).validateActive(popupId, memberId);
-		verify(processor).saveAndExit(eq(memberId), eq(request), eq(19000), any());
+		assertSinglePurchase();
+	}
+
+	private void assertSinglePurchase() {
+		assertThat(ticketStatus()).isEqualTo(EntryStatus.EXITED);
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE member_id = ?", Integer.class, memberId))
 			.isOne();
 		assertThat(stocks.findByProductId(first.productId()).orElseThrow().getQuantity()).isEqualTo(8);
