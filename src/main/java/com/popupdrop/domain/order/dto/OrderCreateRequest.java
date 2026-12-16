@@ -15,20 +15,20 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 public record OrderCreateRequest(
-    @NotNull @Positive Long popupId,
-    @NotBlank @Size(max = 100) String idempotencyKey,
-    @NotBlank @Size(max = 255) String address,
-    @NotEmpty List<@NotNull @Valid Item> items
+	@NotNull @Positive Long popupId,
+	@NotBlank @Size(max = 100) String idempotencyKey,
+	@NotBlank @Size(max = 255) String address,
+	@NotEmpty List<@NotNull @Valid Item> items
 ) {
-    public record Item(@NotNull @Positive Long productId, @Positive int quantity) {
-    }
+	public record Item(@NotNull @Positive Long productId, @Positive int quantity) {
+	}
 
-    public void validateDistinctProducts() {
-        Set<Long> productIds = new HashSet<>();
-        for (Item item : items) {
-            if (!productIds.add(item.productId())) {
-                throw new BusinessException(ErrorCode.INVALID_INPUT, "같은 상품은 한 번만 담을 수 있습니다");
-            }
-        }
-    }
+	public void validateDistinctProducts() {
+		Set<Long> productIds = new HashSet<>();
+		for (Item item : items) {
+			if (!productIds.add(item.productId())) {
+				throw new BusinessException(ErrorCode.INVALID_INPUT, "같은 상품은 한 번만 담을 수 있습니다");
+			}
+		}
+	}
 }
