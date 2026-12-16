@@ -65,8 +65,7 @@ public class OrderItem {
 		checkValid(productId);
 		checkValid(productName);
 		checkValid(unitPrice);
-		checkValid(quantity);
-		if (quantity == 0 || productName.length() > 100) {
+		if (quantity <= 0 || productName.length() > 100) {
 			throw new BusinessException(ErrorCode.INVALID_INPUT);
 		}
 		OrderItem orderItem = new OrderItem();
