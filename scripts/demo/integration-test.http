@@ -3,7 +3,7 @@
 ###
 ### [사전 준비]
 ### 1. Docker MySQL 실행 후 스프링 부트 서버(PopupdropApplication) 실행
-### 2. scripts/demo/seed.sql 실행 후, verify.sql 1번 쿼리로 실제 값 확인
+### 2. scripts/demo/seed.sql 실행 후, verify.sql 로 실제 값 확인 (docker exec 사용 시 --default-character-set=utf8mb4 권장)
 ### 3. 아래 변수를 실제 시드 DB의 popup_id, product_id, 로그인 계정으로 수정
 ### 4. 위에서부터 순서대로 초록색 ▶ 버튼 클릭 (로그인 후 JSESSIONID 쿠키 자동 유지)
 ### ============================================================
