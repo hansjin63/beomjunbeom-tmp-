@@ -1,7 +1,5 @@
 package com.popupdrop.domain.order.controller;
 
-import java.util.Optional;
-
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -21,19 +19,17 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class OrderController {
 
-    // TODO(#33): 구매 트랜잭션 구현 후 필수 의존성으로 전환한다.
-    private final Optional<OrderService> orderService;
+	private final OrderService orderService;
 
-    @PostMapping("/api/orders")
-    public OrderCreateResponse purchase(
-        @SessionAttribute(name = SessionConst.LOGIN_MEMBER_ID, required = false) Long memberId,
-        @Valid @RequestBody OrderCreateRequest request
-    ) {
-        if (memberId == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        request.validateDistinctProducts();
-        return orderService.orElseThrow(() -> new BusinessException(ErrorCode.ORDER_UNAVAILABLE))
-            .purchase(memberId, request);
-    }
+	@PostMapping("/api/orders")
+	public OrderCreateResponse purchase(
+		@SessionAttribute(name = SessionConst.LOGIN_MEMBER_ID, required = false) Long memberId,
+		@Valid @RequestBody OrderCreateRequest request
+	) {
+		if (memberId == null) {
+			throw new BusinessException(ErrorCode.UNAUTHORIZED);
+		}
+		request.validateDistinctProducts();
+		return orderService.purchase(memberId, request);
+	}
 }
