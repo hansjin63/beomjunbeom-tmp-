@@ -58,7 +58,7 @@ public class OrderQueryServiceTest {
 
 	@Test
 	@DisplayName("회원의 주문이 없으면 빈 목록을 반환한다")
-	void getOrdersReturnsEmptyListWhenOrderExist() {
+	void getOrdersReturnsEmptyListWhenNoOrdersExist() {
 		// given
 		Long memberId = 1L;
 
