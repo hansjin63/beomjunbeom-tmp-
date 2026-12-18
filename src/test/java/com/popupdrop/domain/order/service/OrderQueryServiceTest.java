@@ -13,22 +13,25 @@ import org.junit.jupiter.api.Test;
 import com.popupdrop.domain.order.dto.OrderListItemResponse;
 import com.popupdrop.domain.order.entity.OrderState;
 import com.popupdrop.domain.order.entity.Orders;
+import com.popupdrop.domain.order.repository.OrderItemRepository;
 import com.popupdrop.domain.order.repository.OrderRepository;
 
 public class OrderQueryServiceTest {
 
 	private OrderQueryService orderQueryService;
 	private OrderRepository orderRepository;
+	private OrderItemRepository orderItemRepository;
 
 	@BeforeEach
 	void setUp() {
 		orderRepository = mock(OrderRepository.class);
-		orderQueryService = new OrderQueryService(orderRepository);
+		orderItemRepository = mock(OrderItemRepository.class);
+		orderQueryService = new OrderQueryService(orderRepository, orderItemRepository);
 	}
 
 	@Test
 	@DisplayName("회원의 주문 목록을 조회하면 주문 정보를 응답 DTO로 변환한다")
-	void getOrderReturnsOrderList() {
+	void getOrdersReturnsOrderList() {
 		// given
 		Long memberId = 1L;
 		LocalDateTime orderedAt = LocalDateTime.of(2026, 12, 17, 10, 0);
