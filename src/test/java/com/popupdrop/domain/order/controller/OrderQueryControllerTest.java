@@ -13,10 +13,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import com.popupdrop.domain.order.dto.OrderDetailResponse;
+import com.popupdrop.domain.order.dto.OrderItemResponse;
 import com.popupdrop.domain.order.dto.OrderListItemResponse;
 import com.popupdrop.domain.order.entity.OrderState;
 import com.popupdrop.domain.order.service.OrderQueryService;
 import com.popupdrop.global.constant.SessionConst;
+import com.popupdrop.global.error.BusinessException;
+import com.popupdrop.global.error.ErrorCode;
 import com.popupdrop.global.error.GlobalExceptionHandler;
 
 class OrderQueryControllerTest {
@@ -110,5 +114,123 @@ class OrderQueryControllerTest {
 
 		verify(orderQueryService).getOrders(1L);
 		verify(orderQueryService, never()).getOrders(2L);
+	}
+
+	@Test
+	@DisplayName("비로그인 상태에서 주문 상세를 요청하면 401을 반환한다")
+	void returnsUnauthorizedWhenGettingOrderWithoutLogin() throws Exception {
+		// when, then
+		mockMvc.perform(get("/api/orders/{orderId}", 10L))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("C002"));
+
+		verifyNoInteractions(orderQueryService);
+	}
+
+	@Test
+	@DisplayName("본인 주문을 조회하면 주문 상세 정보와 구매 당시 상품 정보를 반환한다")
+	void returnsOrderDetailWhenOwner() throws Exception {
+		// given
+		Long orderId = 10L;
+		Long memberId = 1L;
+
+		OrderDetailResponse response = createOrderDetailResponse(orderId);
+
+		when(orderQueryService.getOrder(orderId, memberId))
+			.thenReturn(response);
+
+		// when, then
+		mockMvc.perform(get("/api/orders/{orderId}", orderId)
+				.sessionAttr(SessionConst.LOGIN_MEMBER_ID, memberId))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.orderId").value(10))
+			.andExpect(jsonPath("$.state").value("CONFIRMED"))
+			.andExpect(jsonPath("$.totalPrice").value(19000))
+			.andExpect(jsonPath("$.orderedAt").exists())
+			.andExpect(jsonPath("$.address").value("서울시 테스트 주소"))
+			.andExpect(jsonPath("$.items").isArray())
+			.andExpect(jsonPath("$.items.length()").value(2))
+			.andExpect(jsonPath("$.items[0].productId").value(30))
+			.andExpect(jsonPath("$.items[0].productName").value("아크릴 키링"))
+			.andExpect(jsonPath("$.items[0].unitPrice").value(8000))
+			.andExpect(jsonPath("$.items[0].quantity").value(2))
+			.andExpect(jsonPath("$.items[1].productId").value(31))
+			.andExpect(jsonPath("$.items[1].productName").value("스티커"))
+			.andExpect(jsonPath("$.items[1].unitPrice").value(3000))
+			.andExpect(jsonPath("$.items[1].quantity").value(1));
+
+		verify(orderQueryService).getOrder(orderId, memberId);
+	}
+
+	@Test
+	@DisplayName("존재하지 않는 주문을 조회하면 404를 반환한다")
+	void returnsNotFoundWhenOrderDoesNotExist() throws Exception {
+		// given
+		Long orderId = 999L;
+		Long memberId = 1L;
+
+		when(orderQueryService.getOrder(orderId, memberId))
+			.thenThrow(new BusinessException(ErrorCode.NOT_FOUND));
+
+		// when, then
+		mockMvc.perform(get("/api/orders/{orderId}", orderId)
+				.sessionAttr(SessionConst.LOGIN_MEMBER_ID, memberId))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("C004"));
+
+		verify(orderQueryService).getOrder(orderId, memberId);
+	}
+
+	@Test
+	@DisplayName("다른 회원의 주문을 조회하면 403을 반환한다")
+	void returnsForbiddenWhenMemberIsNotOwner() throws Exception {
+		// given
+		Long orderId = 10L;
+		Long memberId = 1L;
+
+		when(orderQueryService.getOrder(orderId, memberId))
+			.thenThrow(new BusinessException(ErrorCode.FORBIDDEN));
+
+		// when, then
+		mockMvc.perform(get("/api/orders/{orderId}", orderId)
+				.sessionAttr(SessionConst.LOGIN_MEMBER_ID, memberId))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("C003"));
+
+		verify(orderQueryService).getOrder(orderId, memberId);
+	}
+
+	@Test
+	@DisplayName("주문 상세 요청에 다른 회원 ID를 전달해도 세션 회원 ID를 사용한다")
+	void usesSessionMemberIdWhenGettingOrderDetail() throws Exception {
+		// given
+		Long orderId = 10L;
+		Long memberId = 1L;
+
+		when(orderQueryService.getOrder(orderId, memberId))
+			.thenReturn(createOrderDetailResponse(orderId));
+
+		// when, then
+		mockMvc.perform(get("/api/orders/{orderId}", orderId)
+				.sessionAttr(SessionConst.LOGIN_MEMBER_ID, memberId)
+				.param("memberId", "2"))
+			.andExpect(status().isOk());
+
+		verify(orderQueryService).getOrder(orderId, 1L);
+		verify(orderQueryService, never()).getOrder(orderId, 2L);
+	}
+
+	private OrderDetailResponse createOrderDetailResponse(Long orderId) {
+		return new OrderDetailResponse(
+			orderId,
+			OrderState.CONFIRMED,
+			19000,
+			LocalDateTime.of(2026, 12, 18, 10, 0),
+			"서울시 테스트 주소",
+			List.of(
+				new OrderItemResponse(30L, "아크릴 키링", 8000, 2),
+				new OrderItemResponse(31L, "스티커", 3000, 1)
+			)
+		);
 	}
 }
