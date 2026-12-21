@@ -1,0 +1,220 @@
+# 로컬 전용. 앱 기동 후 seed.sql과 order-seed.sql을 순서대로 실행한다.
+# 매 실행마다 order-seed.sql의 마지막 행으로 아래 네 값을 교체한다.
+# order_fixture는 생성 당시 demo_customer와 같은 비밀번호를 사용한다.
+# IDE 환경 변수 ORDER_PASSWORD에 시연 비밀번호를 지정한다.
+# 셸 실행과 동시에 사용하지 않는다. DB 대조 시 order-verify.sql의 @order_key를 지정한다.
+@host = http://localhost:8080
+# 값을 교체하기 전에는 주문하지 않도록 ID를 0으로 둔다.
+@popupId = 0
+@productA = 0
+@productB = 0
+@orderKey = replace-with-seed-uuid
+
+### 로그인
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{"idName":"order_fixture","password":"{{$processEnv ORDER_PASSWORD}}"}
+
+> {%
+    client.test("로그인", () => client.assert(response.status === 204));
+%}
+
+### 입장
+POST {{host}}/api/popups/{{popupId}}/queue
+
+> {%
+    client.test("입장", () => client.assert(response.status === 200 && response.body.status === "ACTIVE"));
+%}
+
+### 수량 0
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey}}",
+  "address": "Seoul",
+  "items": [
+    {"productId": {{productA}}, "quantity": 0}
+  ]
+}
+
+> {%
+    client.test("수량 0", () => {
+        client.assert(response.status === 400);
+        client.assert(response.body.code === "C001");
+    });
+%}
+
+### 음수 수량
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey}}",
+  "address": "Seoul",
+  "items": [
+    {"productId": {{productA}}, "quantity": -1}
+  ]
+}
+
+> {%
+    client.test("음수 수량", () => {
+        client.assert(response.status === 400);
+        client.assert(response.body.code === "C001");
+    });
+%}
+
+### 재고 초과
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey}}",
+  "address": "Seoul",
+  "items": [
+    {"productId": {{productA}}, "quantity": 3}
+  ]
+}
+
+> {%
+    client.test("재고 초과", () => {
+        client.assert(response.status === 409);
+        client.assert(response.body.code === "O001");
+    });
+%}
+
+### 복수 상품 롤백 (DB 확인 후 다음 요청 진행, 재고 2/1, 주문 및 항목 0건, ACTIVE)
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey}}",
+  "address": "Seoul",
+  "items": [
+    {"productId": {{productA}}, "quantity": 1},
+    {"productId": {{productB}}, "quantity": 2}
+  ]
+}
+
+> {%
+    client.test("복수 상품 롤백", () => {
+        client.assert(response.status === 409);
+        client.assert(response.body.code === "O001");
+    });
+%}
+
+### 전량 구매
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey}}",
+  "address": "Seoul",
+  "items": [
+    {"productId": {{productA}}, "quantity": 2}
+  ]
+}
+
+> {%
+    client.test("전량 구매", () => {
+        client.assert(response.status === 200);
+        client.assert(response.body.totalPrice === 16000);
+        client.assert(Number.isSafeInteger(response.body.orderId) && response.body.orderId > 0);
+        client.global.set("fixtureOrderId", String(response.body.orderId));
+    });
+%}
+
+### 동일 주문 재요청
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey}}",
+  "address": "Seoul",
+  "items": [
+    {"productId": {{productA}}, "quantity": 2}
+  ]
+}
+
+> {%
+    client.test("동일 주문 재요청", () => {
+        client.assert(response.status === 200);
+        client.assert(response.body.totalPrice === 16000);
+        client.assert(String(response.body.orderId) === client.global.get("fixtureOrderId"));
+    });
+%}
+
+### 주소 변경
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey}}",
+  "address": "Busan",
+  "items": [
+    {"productId": {{productA}}, "quantity": 2}
+  ]
+}
+
+> {%
+    client.test("주소 변경", () => {
+        client.assert(response.status === 409);
+        client.assert(response.body.code === "C005");
+    });
+%}
+
+### 상품 변경
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey}}",
+  "address": "Seoul",
+  "items": [
+    {"productId": {{productB}}, "quantity": 2}
+  ]
+}
+
+> {%
+    client.test("상품 변경", () => {
+        client.assert(response.status === 409);
+        client.assert(response.body.code === "C005");
+    });
+%}
+
+### 수량 변경
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey}}",
+  "address": "Seoul",
+  "items": [
+    {"productId": {{productA}}, "quantity": 1}
+  ]
+}
+
+> {%
+    client.test("수량 변경", () => {
+        client.assert(response.status === 409);
+        client.assert(response.body.code === "C005");
+    });
+%}
+
+### 로그아웃 (DB 최종 확인, 재고 0/1, 주문 및 항목 1건, EXITED)
+POST {{host}}/api/auth/logout
+
+> {%
+    client.global.clear("fixtureOrderId");
+    client.test("로그아웃", () => client.assert(response.status === 204));
+%}

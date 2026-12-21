@@ -1,0 +1,320 @@
+# #46 • auth-product-test.md의 local 환경 설정 후 순서대로 개별 실행
+# 자동 쿠키 저장소를 끄고 로그인 응답에서 받은 세션을 명시적으로 전달
+@base = http://localhost:8080
+
+### 1. 비로그인 차단
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+
+> {%
+    client.test("비로그인 차단", function () {
+        client.assert(response.status === 401, "HTTP 401 기대, 실제 " + response.status);
+        client.assert(response.body.code === "C002", "응답값 불일치: 비로그인 차단");
+    });
+%}
+
+### 2. 없는 회원
+# @no-cookie-jar
+POST {{base}}/api/auth/login
+Content-Type: application/json
+
+{"idName":"missing_{{$uuid}}","password":"invalid"}
+
+> {%
+    client.test("없는 회원", function () {
+        client.assert(response.status === 401, "HTTP 401 기대, 실제 " + response.status);
+        client.assert(response.body.code === "C002", "응답값 불일치: 없는 회원");
+    });
+%}
+
+### 3. 비밀번호 불일치
+# @no-cookie-jar
+POST {{base}}/api/auth/login
+Content-Type: application/json
+
+{"idName":"{{customer1Id}}","password":"{{customer1Password}}_invalid"}
+
+> {%
+    client.test("비밀번호 불일치", function () {
+        client.assert(response.status === 401, "HTTP 401 기대, 실제 " + response.status);
+        client.assert(response.body.code === "C002", "응답값 불일치: 비밀번호 불일치");
+    });
+%}
+
+### 4. A 로그인
+# @no-cookie-jar
+POST {{base}}/api/auth/login
+Content-Type: application/json
+
+{"idName":"{{customer1Id}}","password":"{{customer1Password}}"}
+
+> {%
+    client.global.clear("trackCA");
+    const match = (response.headers.valueOf("Set-Cookie") || "").match(/JSESSIONID=([^;]+)/);
+    client.test("A 로그인", function () {
+        client.assert(response.status === 204, "HTTP 204 기대, 실제 " + response.status);
+        client.assert(!!match, "JSESSIONID 누락");
+        client.global.set("trackCA", match[1]);
+    });
+%}
+
+### 5. B 로그인
+# @no-cookie-jar
+POST {{base}}/api/auth/login
+Content-Type: application/json
+
+{"idName":"{{customer2Id}}","password":"{{customer2Password}}"}
+
+> {%
+    client.global.clear("trackCB");
+    const match = (response.headers.valueOf("Set-Cookie") || "").match(/JSESSIONID=([^;]+)/);
+    client.test("B 로그인", function () {
+        client.assert(response.status === 204, "HTTP 204 기대, 실제 " + response.status);
+        client.assert(!!match, "JSESSIONID 누락");
+        client.global.set("trackCB", match[1]);
+    });
+%}
+
+### 6. A 미등록
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+Cookie: JSESSIONID={{trackCA}}
+
+> {%
+    client.test("A 미등록", function () {
+        client.assert(response.status === 404, "HTTP 404 기대, 실제 " + response.status);
+        client.assert(response.body.code === "E001", "응답값 불일치: A 미등록");
+    });
+%}
+
+### 7. B 미등록
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+Cookie: JSESSIONID={{trackCB}}
+
+> {%
+    client.test("B 미등록", function () {
+        client.assert(response.status === 404, "HTTP 404 기대, 실제 " + response.status);
+        client.assert(response.body.code === "E001", "응답값 불일치: B 미등록");
+    });
+%}
+
+### 8. A 즉시 입장
+# @no-cookie-jar
+POST {{base}}/api/popups/{{popupId}}/queue
+Cookie: JSESSIONID={{trackCA}}
+
+> {%
+    client.test("A 즉시 입장", function () {
+        client.assert(response.status === 200, "HTTP 200 기대, 실제 " + response.status);
+        client.assert(response.body.status === "ACTIVE" && response.body.expiresAt != null && String(response.body.popupId) === String(request.environment.get("popupId")), "응답값 불일치: A 즉시 입장");
+    });
+%}
+
+### 9. B의 A 입장권 사용 차단
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+Cookie: JSESSIONID={{trackCB}}
+
+> {%
+    client.test("B의 A 입장권 사용 차단", function () {
+        client.assert(response.status === 404, "HTTP 404 기대, 실제 " + response.status);
+        client.assert(response.body.code === "E001", "응답값 불일치: B의 A 입장권 사용 차단");
+    });
+%}
+
+### 10. B 대기
+# @no-cookie-jar
+POST {{base}}/api/popups/{{popupId}}/queue
+Cookie: JSESSIONID={{trackCB}}
+
+> {%
+    client.test("B 대기", function () {
+        client.assert(response.status === 200, "HTTP 200 기대, 실제 " + response.status);
+        client.assert(response.body.status === "WAITING" && response.body.peopleAhead === 0, "응답값 불일치: B 대기");
+    });
+%}
+
+### 11. 대기 고객 차단
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+Cookie: JSESSIONID={{trackCB}}
+
+> {%
+    client.test("대기 고객 차단", function () {
+        client.assert(response.status === 403, "HTTP 403 기대, 실제 " + response.status);
+        client.assert(response.body.code === "E002", "응답값 불일치: 대기 고객 차단");
+    });
+%}
+
+### 12. A 상품 일치
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+Cookie: JSESSIONID={{trackCA}}
+
+> {%
+    client.test("A 상품 일치", function () {
+        client.assert(response.status === 200, "HTTP 200 기대, 실제 " + response.status);
+        client.assert(Array.isArray(response.body) && response.body.some(x => String(x.id) === String(request.environment.get("productId")) && x.name === request.environment.get("productName") && x.price === Number(request.environment.get("productPrice"))), "응답값 불일치: A 상품 일치");
+    });
+%}
+
+### 13. A 퇴장
+# @no-cookie-jar
+POST {{base}}/api/popups/{{popupId}}/queue/exit
+Cookie: JSESSIONID={{trackCA}}
+
+> {%
+    client.test("A 퇴장", function () {
+        client.assert(response.status === 204, "HTTP 204 기대, 실제 " + response.status);
+    });
+%}
+
+### 14. 퇴장 고객 차단
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+Cookie: JSESSIONID={{trackCA}}
+
+> {%
+    client.test("퇴장 고객 차단", function () {
+        client.assert(response.status === 403, "HTTP 403 기대, 실제 " + response.status);
+        client.assert(response.body.code === "E002", "응답값 불일치: 퇴장 고객 차단");
+    });
+%}
+
+### 15. B 승격
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/queue/status
+Cookie: JSESSIONID={{trackCB}}
+
+> {%
+    client.test("B 승격", function () {
+        client.assert(response.status === 200, "HTTP 200 기대, 실제 " + response.status);
+        client.assert(response.body.status === "ACTIVE" && response.body.expiresAt != null && String(response.body.popupId) === String(request.environment.get("popupId")), "응답값 불일치: B 승격");
+    });
+%}
+
+### 16. B 상품 일치
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+Cookie: JSESSIONID={{trackCB}}
+
+> {%
+    client.test("B 상품 일치", function () {
+        client.assert(response.status === 200, "HTTP 200 기대, 실제 " + response.status);
+        client.assert(Array.isArray(response.body) && response.body.some(x => String(x.id) === String(request.environment.get("productId")) && x.name === request.environment.get("productName") && x.price === Number(request.environment.get("productPrice"))), "응답값 불일치: B 상품 일치");
+    });
+%}
+
+### 17. B 로그아웃
+# @no-cookie-jar
+POST {{base}}/api/auth/logout
+Cookie: JSESSIONID={{trackCB}}
+
+> {%
+    client.test("B 로그아웃", function () {
+        client.assert(response.status === 204, "HTTP 204 기대, 실제 " + response.status);
+    });
+%}
+
+### 18. 기존 B 쿠키 재사용 차단
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+Cookie: JSESSIONID={{trackCB}}
+
+> {%
+    client.test("기존 B 쿠키 재사용 차단", function () {
+        client.assert(response.status === 401, "HTTP 401 기대, 실제 " + response.status);
+        client.assert(response.body.code === "C002", "응답값 불일치: 기존 B 쿠키 재사용 차단");
+    });
+    client.global.clear("trackCB");
+%}
+
+### 19. A 세션 유지
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+Cookie: JSESSIONID={{trackCA}}
+
+> {%
+    client.test("A 세션 유지", function () {
+        client.assert(response.status === 403, "HTTP 403 기대, 실제 " + response.status);
+        client.assert(response.body.code === "E002", "응답값 불일치: A 세션 유지");
+    });
+%}
+
+### 20. B2 로그인
+# @no-cookie-jar
+POST {{base}}/api/auth/login
+Content-Type: application/json
+
+{"idName":"{{customer2Id}}","password":"{{customer2Password}}"}
+
+> {%
+    client.global.clear("trackCB2");
+    const match = (response.headers.valueOf("Set-Cookie") || "").match(/JSESSIONID=([^;]+)/);
+    client.test("B2 로그인", function () {
+        client.assert(response.status === 204, "HTTP 204 기대, 실제 " + response.status);
+        client.assert(!!match, "JSESSIONID 누락");
+        client.global.set("trackCB2", match[1]);
+    });
+%}
+
+### 21. B 재로그인 후 상품 조회
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+Cookie: JSESSIONID={{trackCB2}}
+
+> {%
+    client.test("B 재로그인 후 상품 조회", function () {
+        client.assert(response.status === 200, "HTTP 200 기대, 실제 " + response.status);
+        client.assert(Array.isArray(response.body) && response.body.some(x => String(x.id) === String(request.environment.get("productId")) && x.name === request.environment.get("productName") && x.price === Number(request.environment.get("productPrice"))), "응답값 불일치: B 재로그인 후 상품 조회");
+    });
+%}
+
+### 22. B 만료 시각 경과 후 실행 · 상태 확인
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/queue/status
+Cookie: JSESSIONID={{trackCB2}}
+
+> {%
+    client.test("B 만료 시각 경과 후 실행 · 상태 확인", function () {
+        client.assert(response.status === 200, "HTTP 200 기대, 실제 " + response.status);
+        client.assert(response.body.status === "EXPIRED", "응답값 불일치: B 만료 시각 경과 후 실행 · 상태 확인");
+    });
+%}
+
+### 23. 만료 고객 차단
+# @no-cookie-jar
+GET {{base}}/api/popups/{{popupId}}/products
+Cookie: JSESSIONID={{trackCB2}}
+
+> {%
+    client.test("만료 고객 차단", function () {
+        client.assert(response.status === 403, "HTTP 403 기대, 실제 " + response.status);
+        client.assert(response.body.code === "E003", "응답값 불일치: 만료 고객 차단");
+    });
+%}
+
+### 24. A 세션 종료
+# @no-cookie-jar
+POST {{base}}/api/auth/logout
+Cookie: JSESSIONID={{trackCA}}
+
+> {%
+    client.test("A 세션 종료", function () {
+        client.assert(response.status === 204, "HTTP 204 기대, 실제 " + response.status);
+    });
+    client.global.clear("trackCA");
+%}
+
+### 25. B2 세션 종료
+# @no-cookie-jar
+POST {{base}}/api/auth/logout
+Cookie: JSESSIONID={{trackCB2}}
+
+> {%
+    client.test("B2 세션 종료", function () {
+        client.assert(response.status === 204, "HTTP 204 기대, 실제 " + response.status);
+    });
+    client.global.clear("trackCB2");
+%}
