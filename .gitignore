@@ -26,6 +26,9 @@ out/
 !**/src/main/**/out/
 !**/src/test/**/out/
 
+# IntelliJ HTTP Client private environment
+http-client.private.env.json
+
 ### NetBeans ###
 /nbproject/private/
 /nbbuild/
