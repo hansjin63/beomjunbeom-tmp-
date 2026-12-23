@@ -5,6 +5,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -28,6 +29,14 @@ public class GlobalExceptionHandler {
 		return ResponseEntity
 			.status(ErrorCode.INVALID_INPUT.getStatus())
 			.body(ErrorResponse.of(ErrorCode.INVALID_INPUT));
+	}
+
+	@ExceptionHandler(NoResourceFoundException.class)
+	public ResponseEntity<ErrorResponse> noResourceFoundException(NoResourceFoundException e) {
+		log.warn("존재하지 않는 주소: {}", e.getMessage());
+		return ResponseEntity
+			.status(ErrorCode.NOT_FOUND.getStatus())
+			.body(ErrorResponse.of(ErrorCode.NOT_FOUND));
 	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)
