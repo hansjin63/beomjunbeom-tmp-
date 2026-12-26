@@ -164,4 +164,17 @@ class EntryServiceTest {
 		entryService.getQueueStatus(popupId, 103L);
 		assertThatCode(() -> entryService.validateActive(popupId, 103L)).doesNotThrowAnyException();
 	}
+
+	@Test
+	@DisplayName("존재하지 않는 팝업으로 대기 등록·폴링 요청 시 POPUP_NOT_FOUND 예외가 발생한다")
+	void throwsPopupNotFoundWhenPopupDoesNotExist() {
+		Long missingPopupId = 999_999L;
+
+		assertThatThrownBy(() -> entryService.enterQueue(missingPopupId, 100L))
+			.isInstanceOfSatisfying(BusinessException.class,
+				e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.POPUP_NOT_FOUND));
+		assertThatThrownBy(() -> entryService.getQueueStatus(missingPopupId, 100L))
+			.isInstanceOfSatisfying(BusinessException.class,
+				e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.POPUP_NOT_FOUND));
+	}
 }
