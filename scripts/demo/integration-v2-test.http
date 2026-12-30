@@ -1,0 +1,316 @@
+### ============================================================
+### PopupDrop 2차 최종 통합 테스트 시나리오 (IntelliJ HTTP Client)
+###
+### [사전 준비]
+### 1. Docker MySQL 실행 후 scripts/demo/seed.sql 적재 (--default-character-set=utf8mb4)
+### 2. scripts/demo/verify.sql 1~3번 쿼리로 popup_id, product_id, is_open=1, stock=10 확인
+### 3. 아래 변수를 실제 시드 DB 값으로 수정 (실제 비밀번호는 http-client.private.env.json 권장)
+### 4. 위에서부터 순서대로 초록색 ▶ 버튼 클릭 (JSESSIONID 쿠키 자동 유지)
+### 5. 팀원별 추가 시나리오는 파일 하단 [트랙별 추가 섹션]에 자유롭게 추가해 주세요!
+### ============================================================
+
+@host = http://localhost:8080
+@popupId = 1
+@productId = 1
+@customer1Id = demo_customer
+@customer1Password = demo1234
+@customer2Id = demo_customer2
+@customer2Password = demo1234
+@orderKey1 = demo-v2-order-001
+@orderKey2 = demo-v2-order-002
+@orderKey3 = demo-v2-order-003
+
+
+### ============================================================
+### [시나리오 1] 비로그인 차단 (기대: 모두 401, code=C002)
+### ============================================================
+
+### 1-1. 비로그인 대기 등록 차단
+# @no-cookie-jar
+POST {{host}}/api/popups/{{popupId}}/queue
+
+### 1-2. 비로그인 상품 목록 조회 차단
+# @no-cookie-jar
+GET {{host}}/api/popups/{{popupId}}/products
+
+### 1-3. 비로그인 모의 구매 차단
+# @no-cookie-jar
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "demo-v2-anonymous",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 1
+    }
+  ]
+}
+
+### 1-4. 비로그인 본인 주문 목록 조회 차단
+# @no-cookie-jar
+GET {{host}}/api/orders
+
+### 1-5. 비로그인 본인 주문 상세 조회 차단
+# @no-cookie-jar
+GET {{host}}/api/orders/1
+
+
+### ============================================================
+### [시나리오 2] 고객 1 로그인 & 미입장 우회 차단
+### ============================================================
+
+### 2-1. 고객 1 로그인 (기대: 204 No Content, Set-Cookie: JSESSIONID)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer1Id}}",
+  "password": "{{customer1Password}}"
+}
+
+### 2-2. 미입장 상품 목록 조회 차단 (기대: 404, code=E001)
+GET {{host}}/api/popups/{{popupId}}/products
+
+### 2-3. 미입장 모의 구매 직접 호출 차단 (기대: 404, code=E001)
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "demo-v2-unentered",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 1
+    }
+  ]
+}
+
+### 2-4. 미입장 상태 본인 주문 목록 조회 허용 (기대: 200 OK, 입장권과 독립)
+GET {{host}}/api/orders
+
+
+### ============================================================
+### [시나리오 3] 메인 해피패스 (입장 -> 폴링 -> 상품 조회 -> 즉시 구매)
+### ============================================================
+
+### 3-1. 대기 등록 / 즉시 입장 (기대: 200 OK, status="ACTIVE", expiresAt != null)
+POST {{host}}/api/popups/{{popupId}}/queue
+
+### 3-2. 대기 상태 폴링 조회 (기대: 200 OK, status="ACTIVE")
+GET {{host}}/api/popups/{{popupId}}/queue/status
+
+### 3-3. 상품 목록 조회 통과 (기대: 200 OK)
+GET {{host}}/api/popups/{{popupId}}/products
+
+### 3-4. 모의 즉시 구매 (기대: 200 OK, orderId 저장, totalPrice=16000)
+### -> 실행 직후 verify.sql 확인: stock 10->8, orders CONFIRMED, order_items 스냅샷, entry_ticket EXITED
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey1}}",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 2
+    }
+  ]
+}
+
+> {% client.global.set("createdOrderId", response.body.orderId); %}
+
+
+### ============================================================
+### [시나리오 4] 구매 직후 재접근 차단 & 멱등성 재시도/충돌
+### ============================================================
+
+### 4-1. 구매 완료(EXITED) 후 상품 목록 재조회 차단 (기대: 403, code=E002)
+GET {{host}}/api/popups/{{popupId}}/products
+
+### 4-2. 동일 idempotencyKey 재요청 (기대: 200 OK, 3-4와 동일한 orderId, 재고 추가 차감 0)
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey1}}",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 2
+    }
+  ]
+}
+
+### 4-3. 동일 idempotencyKey + 다른 수량(3) 충돌 (기대: 409, code=C005)
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey1}}",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 3
+    }
+  ]
+}
+
+### 4-4. 새 idempotencyKey 재구매 차단 (기대: 403, code=E002 - EXITED 상태)
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey2}}",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 1
+    }
+  ]
+}
+
+
+### ============================================================
+### [시나리오 5] 본인 주문 스냅샷 조회 & 타인 IDOR 차단 (#48)
+### ============================================================
+
+### 5-1. 고객 1 본인 주문 목록 조회 (기대: 200 OK, 방금 생성한 주문 포함)
+GET {{host}}/api/orders
+
+### 5-2. 고객 1 본인 주문 상세 스냅샷 조회 (기대: 200 OK, items 스냅샷 확인)
+GET {{host}}/api/orders/{{createdOrderId}}
+
+### 5-3. 존재하지 않는 주문 상세 조회 (기대: 404, code=C004)
+GET {{host}}/api/orders/999999
+
+### 5-4. 고객 2 로그인 (기대: 204 No Content, 세션 전환)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer2Id}}",
+  "password": "{{customer2Password}}"
+}
+
+### 5-5. 고객 2가 고객 1 주문 상세 접근 시도 -> IDOR 차단 (기대: 403, code=C003)
+GET {{host}}/api/orders/{{createdOrderId}}
+
+### 5-6. 고객 2 본인 주문 목록 조회 (기대: 200 OK, 고객 1 주문 미노출)
+GET {{host}}/api/orders
+
+
+### ============================================================
+### [시나리오 6 - 확장] 다중 고객 대기·승격 & 재고 부족 롤백
+### [사전 조건] verify.sql 7번으로 초기화 후 max-capacity=1 로 재기동
+### ============================================================
+
+### 6-1. 고객 1 로그인 (기대: 204)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer1Id}}",
+  "password": "{{customer1Password}}"
+}
+
+### 6-2. 고객 1 입장 등록 -> 정원 1명 중 즉시 입장 (기대: 200, status="ACTIVE")
+POST {{host}}/api/popups/{{popupId}}/queue
+
+### 6-3. 고객 2 로그인 (기대: 204)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer2Id}}",
+  "password": "{{customer2Password}}"
+}
+
+### 6-4. 고객 2 대기 등록 (기대: 200, status="WAITING", peopleAhead=0)
+POST {{host}}/api/popups/{{popupId}}/queue
+
+### 6-5. 고객 2 WAITING 상태 상품 조회 차단 (기대: 403, code=E002)
+GET {{host}}/api/popups/{{popupId}}/products
+
+### 6-6. 고객 1 재로그인 및 자발적 퇴장 (기대: 204 -> 204)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer1Id}}",
+  "password": "{{customer1Password}}"
+}
+
+### 6-7. 고객 1 자발적 퇴장 (기대: 204)
+POST {{host}}/api/popups/{{popupId}}/queue/exit
+
+### 6-8. 고객 2 재로그인 (기대: 204)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer2Id}}",
+  "password": "{{customer2Password}}"
+}
+
+### 6-9. 고객 2 폴링 승격 확인 (기대: 200, status="ACTIVE")
+GET {{host}}/api/popups/{{popupId}}/queue/status
+
+### 6-10. 고객 2 승격 후 상품 조회 통과 (기대: 200 OK)
+GET {{host}}/api/popups/{{popupId}}/products
+
+### 6-11. 재고 초과 수량(99) 주문 -> 거절 및 롤백 확인 (기대: 409, code=O001)
+### -> verify.sql 확인: 고객 2 entry_ticket은 여전히 ACTIVE 유지!
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey3}}",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 99
+    }
+  ]
+}
+
+
+### ============================================================
+### [시나리오 7] 공통 예외 & 로그아웃
+### ============================================================
+
+### 7-1. 미등록 URL 요청 (PR #50 반영 시 기대: 404, code=C004)
+GET {{host}}/api/not-found-check
+
+### 7-2. 로그아웃 (기대: 204 No Content)
+POST {{host}}/api/auth/logout
+
+### 7-3. 로그아웃 직후 본인 주문 목록 조회 차단 (기대: 401, code=C002)
+GET {{host}}/api/orders
+
+
+### ============================================================
+### [트랙 B 추가 섹션 - 준범]
+### 예) 다건 상품 주문, 마감 후 멱등 재요청, 구매 실패 롤백 확인 등 추가
+### ============================================================
+
+
+### ============================================================
+### [트랙 C 추가 섹션 - 예원]
+### 예) 상품명/가격 변경 후 스냅샷 불변, 팝업 마감 후 상품 조회 409(P002) 등 추가
+### ============================================================
