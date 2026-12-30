@@ -46,7 +46,7 @@ docker exec -i popupdrop-mysql mysql --default-character-set=utf8mb4 -upopupdrop
   # 확장 시나리오 6 (max-capacity=1 대기·중복 대기·WAITING 차단·승격·롤백·타인 동일 키 독립 주문) 포함
   bash scripts/demo/integration-v2-test.sh --extended
 
-  # 반복 실행 안전 모드(--isolate: 임시 회원 2명 자동 생성) + DB 정합성 대조(--verify-db)
+  # 반복 실행 안전 모드(--isolate: 임시 회원 3명 자동 생성 + 3인 FIFO) + DB 정합성 대조(--verify-db: 만료 E003·승격 포함)
   bash scripts/demo/integration-v2-test.sh --extended --isolate --verify-db
 
   # PR #50(미등록 URL 404 C004 + 잘못된 경로 변수 400 C001) 포함 시
@@ -71,11 +71,11 @@ docker exec -i popupdrop-mysql mysql --default-character-set=utf8mb4 -upopupdrop
 | **3. 메인 해피패스** | 입장(`ACTIVE`) → **중복 입장 불변** → 반복 폴링 만료 시각 불변 → 상품 조회 → 즉시 구매(재고 차감 · 스냅샷 · `EXITED`) | `200 OK` | A · B · C |
 | **4. 퇴장 후 차단 & 멱등성** | 구매 직후 상품 재조회/재퇴장 차단 · 동일 키 재요청(`orderId`·`totalPrice` 일치) · 동일 키 다른 수량 충돌 · **새 키 재구매 차단** | `403 (E002)` / `200 OK` / `409 (C005)` / `403 (E002)` | A · B |
 | **5. 주문 스냅샷 조회 & IDOR (`#48`)** | 고객 1 본인 주문 목록·상세 스냅샷 조회 · 미존재 주문 조회 · **고객 2 타인 주문 접근 차단** · 고객 2 목록 미노출(`[]`) | `200 OK` / `404 (C004)` / `403 (C003)` / `200 []` | C · B |
-| **6. 정원 초과 · 승격 · 롤백 · 동일 키 (`--extended`)** | `max-capacity=1` 기준 고객 2 `WAITING` → **중복 대기 불변** → 상품/구매/퇴장 차단 → 고객 2 승격(`ACTIVE`) → 재고 초과 롤백(`99`) → **서로 다른 회원 동일 키 독립 주문** | `403 (E002)` / `200 OK` / `409 (O001)` | A · B |
+| **6. 정원 초과 · 승격 · FIFO · 만료 · 롤백 (`--extended`)** | `max-capacity=1` 기준 고객 2 `WAITING` → 중복 대기 불변 → 상품/구매/퇴장 차단(**DB 불변**) → 고객 2 승격 → **3인 FIFO 승격(`--isolate`)** → **만료 `403 E003` 차단 및 다음 대기자 승격(`--isolate --verify-db`)** → 재고 초과 롤백(`99`) → 서로 다른 회원 동일 키 독립 주문 | `403 (E002/E003)` / `200 OK` / `409 (O001)` | A · B |
 | **6B. 재입장 후 이전 키 멱등 재전송** | 구매 완료 후 고객 1 재입장(새 티켓 `ACTIVE`) → 이전 `idempotencyKey` 재전송 → **기존 주문 반환 & 새 입장권 `ACTIVE` 유지** | `200 OK` | A · B |
 | **7. 공통 예외 & 세션 무효화 (`--check-pr50`)** | 미등록 URL(`404 C004`) · **잘못된 경로 변수(`400 C001`)** (`#50` 반영 시) · 재로그인 시 이전 쿠키 무효화 · 로그아웃 및 차단 | `404` / `400` / `204` / `401 (C002)` | 공통 · C |
 
-> `--isolate` 옵션으로 실행하면 매회 `demo_customer` 해시를 복사한 임시 테스트 회원 2명을 생성하므로 기존 시드 이력(`EXITED` 티켓)과 충돌하지 않고 반복 실행할 수 있습니다. `--verify-db` 옵션은 구매·멱등 재시도·롤백 직후 실제 MySQL `stock`, `orders`, `entry_ticket` 값을 대조합니다.
+> `--isolate` 옵션으로 실행하면 매회 `demo_customer` 해시를 복사한 임시 테스트 회원 **3명**을 생성하므로 기존 시드 이력(`EXITED` 티켓)과 충돌하지 않고 반복 실행할 수 있으며 3인 FIFO 승격까지 검증합니다. `--verify-db` 옵션은 구매·멱등 재시도·`WAITING` 차단·롤백 직후 실제 MySQL `stock`, `orders`, `entry_ticket` 값을 대조하고, `--extended --isolate`와 함께 사용 시 고객 3 티켓 만료 처리 후 `403 (E003)` 차단·`EXPIRED` 전환·다음 대기자 승격까지 검증합니다.
 
 ---
 

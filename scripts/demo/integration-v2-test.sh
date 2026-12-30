@@ -3,10 +3,10 @@ set -euo pipefail
 
 # PopupDrop 2차 최종 통합 테스트용 curl 스크립트
 # - 기본 실행: [필수] 시나리오 1~5 + 6B(재입장 후 이전 키 멱등 재전송) + 7(세션 무효화/로그아웃)
-# - --extended 옵션: [확장] 시나리오 6 (max-capacity=1 다중 고객 대기·중복 대기·WAITING 차단·승격·재고 초과 롤백·타인 동일 키 독립 주문)
+# - --extended 옵션: [확장] 시나리오 6 (max-capacity=1 다중 고객 대기·중복 대기·WAITING 차단·승격·재고 초과 롤백·타인 동일 키 독립 주문·3인 FIFO)
 # - --check-pr50 / --check-404 옵션: [공통] PR #50 (미등록 URL 404 C004 + 경로 변수 타입 오류 400 C001) 검증
-# - --isolate 옵션: 실행마다 demo_customer 해시를 복사한 임시 테스트 회원 2명 생성 (반복 실행 가능)
-# - --verify-db 옵션: 구매·멱등 재시도·롤백 전후 MySQL 재고/주문/입장권 상태 직접 대조
+# - --isolate 옵션: 실행마다 demo_customer 해시를 복사한 임시 테스트 회원 3명 생성 (반복 실행 가능 + 3인 FIFO/만료 테스트 활성화)
+# - --verify-db 옵션: 구매·멱등 재시도·WAITING 차단·롤백 전후 MySQL 상태 대조 (+ --extended --isolate 시 만료 E003·승격 검증)
 #
 # 환경변수로 값 재정의 가능 (CUSTOMER2_PW 생략 시 CUSTOMER1_PW와 동일한 값 사용):
 #   BASE_URL=http://localhost:8080 POPUP_ID=1 PRODUCT_ID=1 CUSTOMER1_PW='...' \
@@ -25,6 +25,8 @@ CUSTOMER1_ID="${CUSTOMER1_ID:-demo_customer}"
 CUSTOMER1_PW="${CUSTOMER1_PW:-}"
 CUSTOMER2_ID="${CUSTOMER2_ID:-demo_customer2}"
 CUSTOMER2_PW="${CUSTOMER2_PW:-}"
+CUSTOMER3_ID="${CUSTOMER3_ID:-}"
+CUSTOMER3_PW="${CUSTOMER3_PW:-}"
 
 RUN_EXTENDED=false
 CHECK_PR50=false
@@ -61,15 +63,17 @@ if [[ -z "$CUSTOMER1_PW" ]]; then
     exit 1
 fi
 CUSTOMER2_PW="${CUSTOMER2_PW:-$CUSTOMER1_PW}"
+CUSTOMER3_PW="${CUSTOMER3_PW:-$CUSTOMER1_PW}"
 
 COOKIE_1="$(mktemp)"
 COOKIE_1_OLD="$(mktemp)"
 COOKIE_2="$(mktemp)"
+COOKIE_3="$(mktemp)"
 COOKIE_BAD="$(mktemp)"
 RESP_BODY="$(mktemp)"
 
 cleanup() {
-    rm -f "$COOKIE_1" "$COOKIE_1_OLD" "$COOKIE_2" "$COOKIE_BAD" "$RESP_BODY"
+    rm -f "$COOKIE_1" "$COOKIE_1_OLD" "$COOKIE_2" "$COOKIE_3" "$COOKIE_BAD" "$RESP_BODY"
 }
 trap cleanup EXIT
 
@@ -224,6 +228,7 @@ if [[ "$ISOLATE_USERS" == "true" ]]; then
     RUN_TAG="$(date +%s)_$$"
     ISO_1="v2_1_${RUN_TAG}"
     ISO_2="v2_2_${RUN_TAG}"
+    ISO_3="v2_3_${RUN_TAG}"
     ISO_SQL="
 INSERT INTO member (id_name, name, email, password_hash, role, created_date, updated_date)
 SELECT CONCAT('v2_', t.n, '_${RUN_TAG}'),
@@ -234,18 +239,20 @@ SELECT CONCAT('v2_', t.n, '_${RUN_TAG}'),
        UTC_TIMESTAMP(6),
        UTC_TIMESTAMP(6)
 FROM member m
-JOIN (SELECT 1 AS n UNION ALL SELECT 2) t
+JOIN (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3) t
 WHERE m.id_name = 'demo_customer' AND m.role = 'CUSTOMER' AND m.password_hash LIKE '\$2%';
-SELECT COUNT(*) FROM member WHERE id_name IN ('${ISO_1}', '${ISO_2}');"
+SELECT COUNT(*) FROM member WHERE id_name IN ('${ISO_1}', '${ISO_2}', '${ISO_3}');"
     CREATED_COUNT="$(db_query "$ISO_SQL" | tail -n 1)"
-    if [[ "$CREATED_COUNT" != "2" ]]; then
+    if [[ "$CREATED_COUNT" != "3" ]]; then
         echo "오류: 임시 테스트 회원 생성 실패 (created=${CREATED_COUNT}). demo_customer 시드를 확인하세요." >&2
         exit 1
     fi
     CUSTOMER1_ID="$ISO_1"
     CUSTOMER2_ID="$ISO_2"
+    CUSTOMER3_ID="$ISO_3"
     CUSTOMER2_PW="$CUSTOMER1_PW"
-    echo "[INFO] 격리 테스트 회원 생성: ${CUSTOMER1_ID}, ${CUSTOMER2_ID}"
+    CUSTOMER3_PW="$CUSTOMER1_PW"
+    echo "[INFO] 격리 테스트 회원 3명 생성: ${CUSTOMER1_ID}, ${CUSTOMER2_ID}, ${CUSTOMER3_ID}"
 fi
 
 if [[ "$VERIFY_DB" == "true" ]]; then
@@ -330,8 +337,28 @@ if [[ "$RUN_EXTENDED" == "true" ]]; then
     assert_eq "6-2h. 중복 대기 상태 WAITING 유지" "$(json_str "$LAST_BODY" "status")" "WAITING"
 
     request "6-3a. 고객 2 대기 중 상품 조회 차단" "403" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_2" "" "E002"
+    if [[ "$VERIFY_DB" == "true" ]]; then
+        STOCK_WAIT_BEFORE="$(get_stock)"
+        ORDERS2_WAIT_BEFORE="$(get_order_count "$CUSTOMER2_ID")"
+    fi
     request "6-3b. 고객 2 대기 중 구매 API 직접 호출 차단" "403" "POST" "/api/orders" "$COOKIE_2" "$ORDER_BODY_1" "E002"
+    if [[ "$VERIFY_DB" == "true" ]]; then
+        assert_eq "6-3b1. [DB] WAITING 구매 차단 후 재고 불변" "$(get_stock)" "$STOCK_WAIT_BEFORE"
+        assert_eq "6-3b2. [DB] WAITING 구매 차단 후 고객 2 주문 건수 불변" "$(get_order_count "$CUSTOMER2_ID")" "$ORDERS2_WAIT_BEFORE"
+        assert_eq "6-3b3. [DB] WAITING 구매 차단 후 입장권 WAITING 유지" "$(get_latest_ticket_status "$CUSTOMER2_ID")" "WAITING"
+    fi
     request "6-3c. 고객 2 대기 중 자발적 퇴장 차단" "403" "POST" "/api/popups/${POPUP_ID}/queue/exit" "$COOKIE_2" "" "E002"
+
+    if [[ -n "$CUSTOMER3_ID" ]]; then
+        request "6-2i. 고객 3 로그인 (3인 FIFO 검증용)" "204" "POST" "/api/auth/login" "$COOKIE_3" "{\"idName\":\"${CUSTOMER3_ID}\",\"password\":\"${CUSTOMER3_PW}\"}"
+        request "6-2j. 고객 3 대기 등록 (WAITING, peopleAhead=1)" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_3"
+        TICKET3_ID="$(json_int "$LAST_BODY" "id")"
+        TICKET3_NUM="$(json_int "$LAST_BODY" "number")"
+        assert_eq "6-2k. 고객 3 상태 WAITING" "$(json_str "$LAST_BODY" "status")" "WAITING"
+        assert_eq "6-2l. 고객 3 앞 대기자 수 1" "$(json_int "$LAST_BODY" "peopleAhead")" "1"
+        assert_gt "6-2m. 고객 3 순번이 고객 2보다 큼" "$TICKET3_NUM" "$TICKET2_NUM"
+        assert_eq "6-2n. 고객 3 WAITING expiresAt null" "$(json_str "$LAST_BODY" "expiresAt")" ""
+    fi
 else
     request "5-0. 고객 2 로그인 (IDOR 확인용)" "204" "POST" "/api/auth/login" "$COOKIE_2" "{\"idName\":\"${CUSTOMER2_ID}\",\"password\":\"${CUSTOMER2_PW}\"}"
 fi
@@ -401,7 +428,12 @@ assert_eq "5-5b. 고객 2 주문 목록 빈 배열" "$LAST_BODY" "[]"
 
 if [[ "$RUN_EXTENDED" == "true" ]]; then
     echo ""
-    echo "=== [시나리오 6 - 확장] 고객 2 승격 · 재고 부족 롤백 · 타인 동일 키 독립 주문 ==="
+    echo "=== [시나리오 6 - 확장] 고객 2 승격 · 3인 FIFO · 재고 부족 롤백 · 타인 동일 키 독립 주문 ==="
+    if [[ -n "$CUSTOMER3_ID" ]]; then
+        request "6-4a. [FIFO] 뒷순번 고객 3 먼저 폴링 (여전히 WAITING)" "200" "GET" "/api/popups/${POPUP_ID}/queue/status" "$COOKIE_3"
+        assert_eq "6-4a1. [FIFO] 고객 3 상태 WAITING 유지" "$(json_str "$LAST_BODY" "status")" "WAITING"
+        assert_eq "6-4a2. [FIFO] 고객 3 앞 대기자 수 0" "$(json_int "$LAST_BODY" "peopleAhead")" "0"
+    fi
     request "6-4. 고객 2 폴링 조회 (ACTIVE 승격)" "200" "GET" "/api/popups/${POPUP_ID}/queue/status" "$COOKIE_2"
     TICKET2_PROMOTED_EXP="$(json_str "$LAST_BODY" "expiresAt")"
     assert_eq "6-4b. 고객 2 상태 ACTIVE 승격 확인" "$(json_str "$LAST_BODY" "status")" "ACTIVE"
@@ -436,16 +468,51 @@ if [[ "$RUN_EXTENDED" == "true" ]]; then
     request "6-8. 두 회원 모두 주문 보유 상태에서 고객 2 목록 조회" "200" "GET" "/api/orders" "$COOKIE_2"
     assert_contains "6-8b. 고객 2 목록에 본인 orderId 포함" "$LAST_BODY" "\"orderId\":${ORDER2_ID}"
     assert_not_contains "6-8c. 고객 2 목록에 고객 1 orderId 미포함" "$LAST_BODY" "\"orderId\":${CREATED_ORDER_ID}"
+
+    if [[ -n "$CUSTOMER3_ID" ]]; then
+        request "6-9a. [FIFO] 고객 2 구매 후 고객 3 폴링 (ACTIVE 승격)" "200" "GET" "/api/popups/${POPUP_ID}/queue/status" "$COOKIE_3"
+        assert_eq "6-9a1. 고객 3 상태 ACTIVE 승격 확인" "$(json_str "$LAST_BODY" "status")" "ACTIVE"
+        assert_non_empty "6-9a2. 고객 3 expiresAt 존재" "$(json_str "$LAST_BODY" "expiresAt")"
+
+        if [[ "$VERIFY_DB" == "true" ]]; then
+            echo ">>> [만료 E003 & 다음 대기자 승격] 고객 3 티켓 만료 처리 후 차단/승격 검증"
+            request "6-10a. 고객 1 재입장 대기 등록 (WAITING)" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_1"
+            TICKET1_RE_ID="$(json_int "$LAST_BODY" "id")"
+            TICKET1_RE_NUM="$(json_int "$LAST_BODY" "number")"
+            assert_eq "6-10a1. 고객 1 재입장 상태 WAITING" "$(json_str "$LAST_BODY" "status")" "WAITING"
+            assert_eq "6-10a2. 고객 1 재입장 앞 대기자 수 0" "$(json_int "$LAST_BODY" "peopleAhead")" "0"
+            assert_gt "6-10a3. 재입장 새 티켓 ID 발급" "$TICKET1_RE_ID" "$TICKET1_ID"
+            assert_gt "6-10a4. 재입장 새 순번 발급" "$TICKET1_RE_NUM" "$TICKET1_NUM"
+
+            db_query "UPDATE entry_ticket SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ${TICKET3_ID};"
+            request "6-10c. 만료된 고객 3 상품 조회 차단" "403" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_3" "" "E003"
+            request "6-10d. 만료된 고객 3 구매 API 호출 차단" "403" "POST" "/api/orders" "$COOKIE_3" "$ORDER_BODY_NEW" "E003"
+
+            request "6-10e. 고객 1 폴링 (고객 3 만료 후 ACTIVE 승격)" "200" "GET" "/api/popups/${POPUP_ID}/queue/status" "$COOKIE_1"
+            assert_eq "6-10e1. 고객 1 새 티켓 ID 유지" "$(json_int "$LAST_BODY" "id")" "$TICKET1_RE_ID"
+            assert_eq "6-10e2. 고객 1 ACTIVE 승격 확인" "$(json_str "$LAST_BODY" "status")" "ACTIVE"
+            assert_non_empty "6-10e3. 고객 1 승격 expiresAt 존재" "$(json_str "$LAST_BODY" "expiresAt")"
+
+            request "6-10f. 고객 3 폴링 (지연 만료 EXPIRED 확인)" "200" "GET" "/api/popups/${POPUP_ID}/queue/status" "$COOKIE_3"
+            assert_eq "6-10f1. 고객 3 티켓 ID 유지" "$(json_int "$LAST_BODY" "id")" "$TICKET3_ID"
+            assert_eq "6-10f2. 고객 3 상태 EXPIRED 확인" "$(json_str "$LAST_BODY" "status")" "EXPIRED"
+            CUSTOMER1_ALREADY_REENTERED=true
+        else
+            request "6-9b. 고객 3 자발적 퇴장 (정원 반환)" "204" "POST" "/api/popups/${POPUP_ID}/queue/exit" "$COOKIE_3"
+        fi
+    fi
 fi
 
 echo ""
 echo "=== [시나리오 6B] 구매 완료 후 재입장 -> 이전 구매 키 멱등 재전송 -> 새 ACTIVE 유지 ==="
-request "6B-1. 고객 1 재입장 등록 (새 ACTIVE 티켓)" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_1"
-TICKET1_RE_ID="$(json_int "$LAST_BODY" "id")"
-TICKET1_RE_NUM="$(json_int "$LAST_BODY" "number")"
-assert_eq "6B-1b. 재입장 상태 ACTIVE" "$(json_str "$LAST_BODY" "status")" "ACTIVE"
-assert_gt "6B-1c. 재입장 새 티켓 ID 발급" "$TICKET1_RE_ID" "$TICKET1_ID"
-assert_gt "6B-1d. 재입장 새 순번 발급" "$TICKET1_RE_NUM" "$TICKET1_NUM"
+if [[ "${CUSTOMER1_ALREADY_REENTERED:-false}" != "true" ]]; then
+    request "6B-1. 고객 1 재입장 등록 (새 ACTIVE 티켓)" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_1"
+    TICKET1_RE_ID="$(json_int "$LAST_BODY" "id")"
+    TICKET1_RE_NUM="$(json_int "$LAST_BODY" "number")"
+    assert_eq "6B-1b. 재입장 상태 ACTIVE" "$(json_str "$LAST_BODY" "status")" "ACTIVE"
+    assert_gt "6B-1c. 재입장 새 티켓 ID 발급" "$TICKET1_RE_ID" "$TICKET1_ID"
+    assert_gt "6B-1d. 재입장 새 순번 발급" "$TICKET1_RE_NUM" "$TICKET1_NUM"
+fi
 
 request "6B-2. 새 ACTIVE 상태에서 이전 구매 키 재전송" "200" "POST" "/api/orders" "$COOKIE_1" "$ORDER_BODY_1"
 assert_eq "6B-2b. 이전 주문 ID 그대로 반환" "$(json_int "$LAST_BODY" "orderId")" "$CREATED_ORDER_ID"
