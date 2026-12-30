@@ -11,6 +11,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -79,6 +80,15 @@ public class GlobalExceptionHandlerTest {
 	}
 
 	@Test
+	@DisplayName("잘못된 경로 변수 타입 전달 시 400과 C001 코드를 반환한다")
+	void wrongPathVariableTypeException() throws Exception {
+		mockMvc.perform(get("/test/type/abc"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("C001"))
+			.andExpect(jsonPath("$.message").value("입력값이 올바르지 않습니다"));
+	}
+
+	@Test
 	@DisplayName("서버 내부 오류 발생시 약속된 코드와 메시지를 반환한다")
 	void handleInternalErrorException() throws Exception {
 		mockMvc.perform(get("/test/internalError"))
@@ -104,6 +114,10 @@ public class GlobalExceptionHandlerTest {
 		@GetMapping("/test/url")
 		public void urlError() throws NoResourceFoundException {
 			throw new NoResourceFoundException(HttpMethod.GET, "/test/url", "/test/url");
+		}
+
+		@GetMapping("/test/type/{id}")
+		public void typeMismatch(@PathVariable Long id) {
 		}
 
 		@GetMapping("/test/conflict")
