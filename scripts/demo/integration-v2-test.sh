@@ -6,8 +6,8 @@ set -euo pipefail
 # - --extended 옵션: [확장] 시나리오 6 (max-capacity=1 다중 고객 대기·승격·재고 초과 롤백) 포함
 # - --check-404 옵션: [공통] PR #50(미등록 URL 404 C004) 검증 포함
 #
-# 환경변수로 값 재정의 가능:
-#   BASE_URL=http://localhost:8080 POPUP_ID=1 PRODUCT_ID=1 CUSTOMER1_PW='...' CUSTOMER2_PW='...' \
+# 환경변수로 값 재정의 가능 (CUSTOMER2_PW 생략 시 CUSTOMER1_PW와 동일한 값 사용):
+#   BASE_URL=http://localhost:8080 POPUP_ID=1 PRODUCT_ID=1 CUSTOMER1_PW='...' \
 #     bash scripts/demo/integration-v2-test.sh [--extended] [--check-404]
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
@@ -16,9 +16,9 @@ PRODUCT_ID="${PRODUCT_ID:-1}"
 IDEMPOTENCY_KEY="${IDEMPOTENCY_KEY:-demo-v2-order-$(date +%s)}"
 IDEMPOTENCY_KEY_OVER="${IDEMPOTENCY_KEY_OVER:-demo-v2-over-$(date +%s)}"
 CUSTOMER1_ID="${CUSTOMER1_ID:-demo_customer}"
-CUSTOMER1_PW="${CUSTOMER1_PW:-demo1234!}"
+CUSTOMER1_PW="${CUSTOMER1_PW:-}"
 CUSTOMER2_ID="${CUSTOMER2_ID:-demo_customer2}"
-CUSTOMER2_PW="${CUSTOMER2_PW:-demo1234!}"
+CUSTOMER2_PW="${CUSTOMER2_PW:-}"
 
 RUN_EXTENDED=false
 CHECK_404=false
@@ -36,6 +36,16 @@ for arg in "$@"; do
             ;;
     esac
 done
+
+if [[ -z "$CUSTOMER1_PW" ]]; then
+    read -rs -p "시연 계정(${CUSTOMER1_ID}) 비밀번호 입력: " CUSTOMER1_PW
+    echo
+fi
+if [[ -z "$CUSTOMER1_PW" ]]; then
+    echo "오류: 시연 계정 비밀번호가 비어 있습니다." >&2
+    exit 1
+fi
+CUSTOMER2_PW="${CUSTOMER2_PW:-$CUSTOMER1_PW}"
 
 COOKIE_1="$(mktemp)"
 COOKIE_2="$(mktemp)"
@@ -63,11 +73,15 @@ request() {
         curl_args+=(-b "$cookie_file" -c "$cookie_file")
     fi
     if [[ -n "$body" ]]; then
-        curl_args+=(-H "Content-Type: application/json" -d "$body")
+        curl_args+=(-H "Content-Type: application/json; charset=utf-8" --data-binary @-)
     fi
 
     local status
-    status="$(curl "${curl_args[@]}" "${BASE_URL}${path}")"
+    if [[ -n "$body" ]]; then
+        status="$(printf '%s' "$body" | curl "${curl_args[@]}" "${BASE_URL}${path}")"
+    else
+        status="$(curl "${curl_args[@]}" "${BASE_URL}${path}")"
+    fi
     LAST_BODY="$(cat "$RESP_BODY")"
 
     if [[ "$status" == "$expected_status" ]]; then
