@@ -228,6 +228,46 @@ GET {{host}}/api/orders
 
 
 ### ============================================================
+### [시나리오 5B] 구매 완료 후 재입장 -> 이전 구매 키 멱등 재전송 -> 새 ACTIVE 유지
+### [사전 조건] 시나리오 5 직후(DB 초기화 전), 고객 1은 이미 구매 완료(EXITED)
+### ============================================================
+
+### 5B-1. 고객 1 로그인 (기대: 204)
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "idName": "{{customer1Id}}",
+  "password": "{{customer1Password}}"
+}
+
+### 5B-2. 고객 1 재입장 등록 (기대: 200, 새 ACTIVE 티켓 발급)
+POST {{host}}/api/popups/{{popupId}}/queue
+
+### 5B-3. 새 ACTIVE 상태에서 이전 구매 키 재전송 (기대: 200, 기존 orderId 반환, 추가 차감 없음)
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "popupId": {{popupId}},
+  "idempotencyKey": "{{orderKey1}}",
+  "address": "서울시 강남구 테헤란로 1",
+  "items": [
+    {
+      "productId": {{productId}},
+      "quantity": 2
+    }
+  ]
+}
+
+### 5B-4. 폴링 조회 -> 새 입장권이 여전히 ACTIVE 유지인지 확인 (기대: 200, status="ACTIVE")
+GET {{host}}/api/popups/{{popupId}}/queue/status
+
+### 5B-5. 고객 1 새 입장권 자발적 퇴장 (기대: 204 No Content)
+POST {{host}}/api/popups/{{popupId}}/queue/exit
+
+
+### ============================================================
 ### [시나리오 6 - 확장] 다중 고객 대기·승격 & 재고 부족 롤백
 ### [사전 조건] verify.sql 7번으로 초기화 후 max-capacity=1 로 재기동
 ### ============================================================
@@ -324,43 +364,6 @@ Content-Type: application/json
     }
   ]
 }
-
-
-### ============================================================
-### [시나리오 6B] 구매 완료 후 재입장 -> 이전 구매 키 멱등 재전송 -> 새 ACTIVE 유지
-### [사전 조건] 고객 1은 이미 구매 완료(EXITED), 정원 여유 1석 확보 상태
-### ============================================================
-
-### 6B-1. 고객 1 로그인 (기대: 204)
-POST {{host}}/api/auth/login
-Content-Type: application/json
-
-{
-  "idName": "{{customer1Id}}",
-  "password": "{{customer1Password}}"
-}
-
-### 6B-2. 고객 1 재입장 등록 (기대: 200, 새 ACTIVE 티켓 발급)
-POST {{host}}/api/popups/{{popupId}}/queue
-
-### 6B-3. 새 ACTIVE 상태에서 이전 구매 키 재전송 (기대: 200, 기존 orderId 반환, 추가 차감 없음)
-POST {{host}}/api/orders
-Content-Type: application/json
-
-{
-  "popupId": {{popupId}},
-  "idempotencyKey": "{{orderKey1}}",
-  "address": "서울시 강남구 테헤란로 1",
-  "items": [
-    {
-      "productId": {{productId}},
-      "quantity": 2
-    }
-  ]
-}
-
-### 6B-4. 폴링 조회 -> 새 입장권이 여전히 ACTIVE 유지인지 확인 (기대: 200, status="ACTIVE")
-GET {{host}}/api/popups/{{popupId}}/queue/status
 
 
 ### ============================================================

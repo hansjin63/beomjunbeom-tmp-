@@ -88,20 +88,138 @@ db_query() {
         -- "$DB_NAME" <<< "$sql" | tr -d '\r'
 }
 
+JSON_PARSER="regex"
+if command -v node >/dev/null 2>&1; then
+    JSON_PARSER="node"
+elif command -v jq >/dev/null 2>&1; then
+    JSON_PARSER="jq"
+fi
+
 json_int() {
     local body="$1"
     local key="$2"
-    printf '%s' "$body" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p" | head -n 1
+    case "$JSON_PARSER" in
+        node)
+            printf '%s' "$body" | node -e '
+                const fs = require("fs");
+                const k = process.argv[1];
+                try {
+                    const data = JSON.parse(fs.readFileSync(0, "utf8"));
+                    if (data && typeof data === "object" && !Array.isArray(data) &&
+                        Object.prototype.hasOwnProperty.call(data, k) &&
+                        Number.isInteger(data[k])) {
+                        process.stdout.write(String(data[k]));
+                    }
+                } catch {}
+            ' "$key"
+            ;;
+        jq)
+            printf '%s' "$body" | jq -r --arg k "$key" \
+                'if type == "object" and has($k) and (.[$k] | type == "number") and (.[$k] == (.[$k] | floor)) then .[$k] | tostring else empty end' \
+                2>/dev/null || true
+            ;;
+        *)
+            printf '%s' "$body" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\)\([[:space:]]*[,}\]]\|$\).*/\1/p" | head -n 1
+            ;;
+    esac
 }
 
 json_str() {
     local body="$1"
     local key="$2"
-    if printf '%s' "$body" | grep -qE "\"${key}\"[[:space:]]*:[[:space:]]*null"; then
-        printf ''
-        return 0
-    fi
-    printf '%s' "$body" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n 1
+    case "$JSON_PARSER" in
+        node)
+            printf '%s' "$body" | node -e '
+                const fs = require("fs");
+                const k = process.argv[1];
+                try {
+                    const data = JSON.parse(fs.readFileSync(0, "utf8"));
+                    if (data && typeof data === "object" && !Array.isArray(data) &&
+                        Object.prototype.hasOwnProperty.call(data, k) &&
+                        typeof data[k] === "string") {
+                        process.stdout.write(data[k]);
+                    }
+                } catch {}
+            ' "$key"
+            ;;
+        jq)
+            printf '%s' "$body" | jq -r --arg k "$key" \
+                'if type == "object" and has($k) and (.[$k] | type == "string") then .[$k] else empty end' \
+                2>/dev/null || true
+            ;;
+        *)
+            printf '%s' "$body" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\"[[:space:]]*\([,}]\|$\).*/\1/p" | head -n 1
+            ;;
+    esac
+}
+
+json_is_null() {
+    local body="$1"
+    local key="$2"
+    case "$JSON_PARSER" in
+        node)
+            printf '%s' "$body" | node -e '
+                const fs = require("fs");
+                const k = process.argv[1];
+                try {
+                    const data = JSON.parse(fs.readFileSync(0, "utf8"));
+                    const ok = !!(data && typeof data === "object" && !Array.isArray(data) &&
+                        Object.prototype.hasOwnProperty.call(data, k) && data[k] === null);
+                    process.exit(ok ? 0 : 1);
+                } catch {
+                    process.exit(1);
+                }
+            ' "$key"
+            ;;
+        jq)
+            printf '%s' "$body" | jq -e --arg k "$key" \
+                'type == "object" and has($k) and .[$k] == null' >/dev/null 2>&1
+            ;;
+        *)
+            printf '%s' "$body" | grep -qE "\"${key}\"[[:space:]]*:[[:space:]]*null([[:space:]]*[,}])"
+            ;;
+    esac
+}
+
+json_has_int() {
+    local body="$1"
+    local key="$2"
+    local expected="$3"
+    [[ "$expected" =~ ^[0-9]+$ ]] || return 1
+    case "$JSON_PARSER" in
+        node)
+            printf '%s' "$body" | node -e '
+                const fs = require("fs");
+                const k = process.argv[1];
+                const expected = Number(process.argv[2]);
+                function hasKeyVal(node) {
+                    if (Array.isArray(node)) {
+                        return node.some(hasKeyVal);
+                    }
+                    if (node && typeof node === "object") {
+                        if (Object.prototype.hasOwnProperty.call(node, k) && node[k] === expected) {
+                            return true;
+                        }
+                        return Object.values(node).some(hasKeyVal);
+                    }
+                    return false;
+                }
+                try {
+                    const data = JSON.parse(fs.readFileSync(0, "utf8"));
+                    process.exit(hasKeyVal(data) ? 0 : 1);
+                } catch {
+                    process.exit(1);
+                }
+            ' "$key" "$expected"
+            ;;
+        jq)
+            printf '%s' "$body" | jq -e --arg k "$key" --argjson v "$expected" \
+                'any(.. | objects; has($k) and .[$k] == $v)' >/dev/null 2>&1
+            ;;
+        *)
+            printf '%s' "$body" | grep -qE "\"${key}\"[[:space:]]*:[[:space:]]*${expected}([[:space:]]*[,}\]])"
+            ;;
+    esac
 }
 
 pass() {
@@ -157,25 +275,40 @@ assert_non_empty() {
     fi
 }
 
-assert_contains() {
+assert_json_null() {
     local label="$1"
-    local haystack="$2"
-    local needle="$3"
-    if [[ "$haystack" == *"$needle"* ]]; then
-        pass "${label}"
+    local body="$2"
+    local key="$3"
+    if json_is_null "$body" "$key"; then
+        pass "${label} (${key}=null)"
     else
-        fail "${label} (missing '${needle}' in '${haystack}')"
+        fail "${label} (expected ${key}=null in '${body}')"
     fi
 }
 
-assert_not_contains() {
+assert_json_contains_int() {
     local label="$1"
-    local haystack="$2"
-    local needle="$3"
-    if [[ "$haystack" != *"$needle"* ]]; then
-        pass "${label}"
+    local body="$2"
+    local key="$3"
+    local expected="$4"
+    if json_has_int "$body" "$key" "$expected"; then
+        pass "${label} (${key}=${expected})"
     else
-        fail "${label} (unexpected '${needle}' in '${haystack}')"
+        fail "${label} (missing ${key}=${expected} in '${body}')"
+    fi
+}
+
+assert_json_not_contains_int() {
+    local label="$1"
+    local body="$2"
+    local key="$3"
+    local unexpected="$4"
+    if [[ ! "$unexpected" =~ ^[0-9]+$ ]]; then
+        fail "${label} (invalid unexpected integer '${unexpected}')"
+    elif json_has_int "$body" "$key" "$unexpected"; then
+        fail "${label} (unexpected ${key}=${unexpected} in '${body}')"
+    else
+        pass "${label} (${key}!=${unexpected})"
     fi
 }
 
@@ -329,7 +462,7 @@ if [[ "$RUN_EXTENDED" == "true" ]]; then
     TICKET2_NUM="$(json_int "$LAST_BODY" "number")"
     assert_eq "6-2b. 고객 2 상태 WAITING" "$(json_str "$LAST_BODY" "status")" "WAITING"
     assert_eq "6-2c. 고객 2 앞 대기자 수 0" "$(json_int "$LAST_BODY" "peopleAhead")" "0"
-    assert_eq "6-2d. 고객 2 WAITING expiresAt null" "$(json_str "$LAST_BODY" "expiresAt")" ""
+    assert_json_null "6-2d. 고객 2 WAITING expiresAt null" "$LAST_BODY" "expiresAt"
 
     request "6-2e. 고객 2 WAITING 중복 대기 등록" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_2"
     assert_eq "6-2f. 중복 대기 티켓 ID 유지" "$(json_int "$LAST_BODY" "id")" "$TICKET2_ID"
@@ -357,7 +490,7 @@ if [[ "$RUN_EXTENDED" == "true" ]]; then
         assert_eq "6-2k. 고객 3 상태 WAITING" "$(json_str "$LAST_BODY" "status")" "WAITING"
         assert_eq "6-2l. 고객 3 앞 대기자 수 1" "$(json_int "$LAST_BODY" "peopleAhead")" "1"
         assert_gt "6-2m. 고객 3 순번이 고객 2보다 큼" "$TICKET3_NUM" "$TICKET2_NUM"
-        assert_eq "6-2n. 고객 3 WAITING expiresAt null" "$(json_str "$LAST_BODY" "expiresAt")" ""
+        assert_json_null "6-2n. 고객 3 WAITING expiresAt null" "$LAST_BODY" "expiresAt"
     fi
 else
     request "5-0. 고객 2 로그인 (IDOR 확인용)" "204" "POST" "/api/auth/login" "$COOKIE_2" "{\"idName\":\"${CUSTOMER2_ID}\",\"password\":\"${CUSTOMER2_PW}\"}"
@@ -370,7 +503,7 @@ assert_eq "3-2c. 폴링 상태 ACTIVE 유지" "$(json_str "$LAST_BODY" "status")
 assert_eq "3-2d. 폴링 만료 시각 유지" "${POLL_EXP:0:19}" "$TICKET1_EXP_PREFIX"
 
 request "3-3. 고객 1 상품 목록 조회" "200" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_1"
-assert_contains "3-3b. 상품 목록에 productId=${PRODUCT_ID} 포함" "$LAST_BODY" "\"id\":${PRODUCT_ID}"
+assert_json_contains_int "3-3b. 상품 목록에 productId=${PRODUCT_ID} 포함" "$LAST_BODY" "id" "$PRODUCT_ID"
 
 if [[ "$VERIFY_DB" == "true" ]]; then
     STOCK_BEFORE="$(get_stock)"
@@ -407,15 +540,15 @@ request "4-4. 구매 직후 새 idempotencyKey 재구매 차단" "403" "POST" "/
 echo ""
 echo "=== [시나리오 5] 본인 주문 스냅샷 조회 & 타인 IDOR 차단 (#48) ==="
 request "5-1. 고객 1 본인 주문 목록 조회" "200" "GET" "/api/orders" "$COOKIE_1"
-assert_contains "5-1b. 고객 1 목록에 본인 orderId 포함" "$LAST_BODY" "\"orderId\":${CREATED_ORDER_ID}"
+assert_json_contains_int "5-1b. 고객 1 목록에 본인 orderId 포함" "$LAST_BODY" "orderId" "$CREATED_ORDER_ID"
 
 if [[ -n "$CREATED_ORDER_ID" ]]; then
     request "5-2. 고객 1 본인 주문 상세 스냅샷 조회 (orderId=${CREATED_ORDER_ID})" "200" "GET" "/api/orders/${CREATED_ORDER_ID}" "$COOKIE_1"
     assert_eq "5-2b. 주문 상세 orderId 일치" "$(json_int "$LAST_BODY" "orderId")" "$CREATED_ORDER_ID"
     assert_eq "5-2c. 주문 상세 state CONFIRMED" "$(json_str "$LAST_BODY" "state")" "CONFIRMED"
     assert_eq "5-2d. 주문 상세 totalPrice 일치" "$(json_int "$LAST_BODY" "totalPrice")" "$PRODUCT_PRICE"
-    assert_contains "5-2e. 주문 상세 productId 포함" "$LAST_BODY" "\"productId\":${PRODUCT_ID}"
-    assert_contains "5-2f. 주문 상세 quantity=1 포함" "$LAST_BODY" "\"quantity\":1"
+    assert_json_contains_int "5-2e. 주문 상세 productId 포함" "$LAST_BODY" "productId" "$PRODUCT_ID"
+    assert_json_contains_int "5-2f. 주문 상세 quantity=1 포함" "$LAST_BODY" "quantity" "1"
 
     request "5-3. 존재하지 않는 주문 상세 조회 차단" "404" "GET" "/api/orders/999999" "$COOKIE_1" "" "C004"
     request "5-4. 고객 2가 고객 1 주문 상세 접근 시도 (IDOR 차단)" "403" "GET" "/api/orders/${CREATED_ORDER_ID}" "$COOKIE_2" "" "C003"
@@ -440,7 +573,7 @@ if [[ "$RUN_EXTENDED" == "true" ]]; then
     assert_non_empty "6-4c. 고객 2 승격 후 expiresAt 존재" "$TICKET2_PROMOTED_EXP"
 
     request "6-5. 고객 2 승격 후 상품 목록 조회" "200" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_2"
-    assert_contains "6-5b. 고객 2 상품 목록에 productId=${PRODUCT_ID} 포함" "$LAST_BODY" "\"id\":${PRODUCT_ID}"
+    assert_json_contains_int "6-5b. 고객 2 상품 목록에 productId=${PRODUCT_ID} 포함" "$LAST_BODY" "id" "$PRODUCT_ID"
 
     if [[ "$VERIFY_DB" == "true" ]]; then
         STOCK_MID="$(get_stock)"
@@ -466,8 +599,8 @@ if [[ "$RUN_EXTENDED" == "true" ]]; then
     fi
 
     request "6-8. 두 회원 모두 주문 보유 상태에서 고객 2 목록 조회" "200" "GET" "/api/orders" "$COOKIE_2"
-    assert_contains "6-8b. 고객 2 목록에 본인 orderId 포함" "$LAST_BODY" "\"orderId\":${ORDER2_ID}"
-    assert_not_contains "6-8c. 고객 2 목록에 고객 1 orderId 미포함" "$LAST_BODY" "\"orderId\":${CREATED_ORDER_ID}"
+    assert_json_contains_int "6-8b. 고객 2 목록에 본인 orderId 포함" "$LAST_BODY" "orderId" "$ORDER2_ID"
+    assert_json_not_contains_int "6-8c. 고객 2 목록에 고객 1 orderId 미포함" "$LAST_BODY" "orderId" "$CREATED_ORDER_ID"
 
     if [[ -n "$CUSTOMER3_ID" ]]; then
         request "6-9a. [FIFO] 고객 2 구매 후 고객 3 폴링 (ACTIVE 승격)" "200" "GET" "/api/popups/${POPUP_ID}/queue/status" "$COOKIE_3"
