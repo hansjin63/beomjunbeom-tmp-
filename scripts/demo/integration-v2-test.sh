@@ -2,36 +2,51 @@
 set -euo pipefail
 
 # PopupDrop 2차 최종 통합 테스트용 curl 스크립트
-# - 기본 실행: [필수] 시나리오 1~5 (비로그인, 로그인, 미입장 우회, 입장->구매, 멱등성, 주문 조회/IDOR 차단) + 로그아웃
-# - --extended 옵션: [확장] 시나리오 6 (max-capacity=1 다중 고객 대기·승격·재고 초과 롤백) 포함
-# - --check-404 옵션: [공통] PR #50(미등록 URL 404 C004) 검증 포함
+# - 기본 실행: [필수] 시나리오 1~5 + 6B(재입장 후 이전 키 멱등 재전송) + 7(세션 무효화/로그아웃)
+# - --extended 옵션: [확장] 시나리오 6 (max-capacity=1 다중 고객 대기·중복 대기·WAITING 차단·승격·재고 초과 롤백·타인 동일 키 독립 주문)
+# - --check-pr50 / --check-404 옵션: [공통] PR #50 (미등록 URL 404 C004 + 경로 변수 타입 오류 400 C001) 검증
+# - --isolate 옵션: 실행마다 demo_customer 해시를 복사한 임시 테스트 회원 2명 생성 (반복 실행 가능)
+# - --verify-db 옵션: 구매·멱등 재시도·롤백 전후 MySQL 재고/주문/입장권 상태 직접 대조
 #
 # 환경변수로 값 재정의 가능 (CUSTOMER2_PW 생략 시 CUSTOMER1_PW와 동일한 값 사용):
 #   BASE_URL=http://localhost:8080 POPUP_ID=1 PRODUCT_ID=1 CUSTOMER1_PW='...' \
-#     bash scripts/demo/integration-v2-test.sh [--extended] [--check-404]
+#     bash scripts/demo/integration-v2-test.sh [--extended] [--check-pr50] [--isolate] [--verify-db]
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
 POPUP_ID="${POPUP_ID:-1}"
 PRODUCT_ID="${PRODUCT_ID:-1}"
-IDEMPOTENCY_KEY="${IDEMPOTENCY_KEY:-demo-v2-order-$(date +%s)}"
-IDEMPOTENCY_KEY_OVER="${IDEMPOTENCY_KEY_OVER:-demo-v2-over-$(date +%s)}"
+PRODUCT_PRICE="${PRODUCT_PRICE:-8000}"
+MYSQL_CONTAINER="${MYSQL_CONTAINER:-popupdrop-mysql}"
+DB_NAME="${DB_NAME:-popupdrop}"
+IDEMPOTENCY_KEY="${IDEMPOTENCY_KEY:-demo-v2-order-$(date +%s)-$$}"
+IDEMPOTENCY_KEY_NEW="${IDEMPOTENCY_KEY_NEW:-demo-v2-new-$(date +%s)-$$}"
+IDEMPOTENCY_KEY_OVER="${IDEMPOTENCY_KEY_OVER:-demo-v2-over-$(date +%s)-$$}"
 CUSTOMER1_ID="${CUSTOMER1_ID:-demo_customer}"
 CUSTOMER1_PW="${CUSTOMER1_PW:-}"
 CUSTOMER2_ID="${CUSTOMER2_ID:-demo_customer2}"
 CUSTOMER2_PW="${CUSTOMER2_PW:-}"
 
 RUN_EXTENDED=false
-CHECK_404=false
+CHECK_PR50=false
+ISOLATE_USERS=false
+VERIFY_DB=false
+
 for arg in "$@"; do
     case "$arg" in
         --extended)
             RUN_EXTENDED=true
             ;;
-        --check-404)
-            CHECK_404=true
+        --check-404|--check-pr50)
+            CHECK_PR50=true
+            ;;
+        --isolate)
+            ISOLATE_USERS=true
+            ;;
+        --verify-db)
+            VERIFY_DB=true
             ;;
         *)
-            echo "사용법: $0 [--extended] [--check-404]"
+            echo "사용법: $0 [--extended] [--check-pr50|--check-404] [--isolate] [--verify-db]"
             exit 1
             ;;
     esac
@@ -48,17 +63,117 @@ fi
 CUSTOMER2_PW="${CUSTOMER2_PW:-$CUSTOMER1_PW}"
 
 COOKIE_1="$(mktemp)"
+COOKIE_1_OLD="$(mktemp)"
 COOKIE_2="$(mktemp)"
+COOKIE_BAD="$(mktemp)"
 RESP_BODY="$(mktemp)"
 
 cleanup() {
-    rm -f "$COOKIE_1" "$COOKIE_2" "$RESP_BODY"
+    rm -f "$COOKIE_1" "$COOKIE_1_OLD" "$COOKIE_2" "$COOKIE_BAD" "$RESP_BODY"
 }
 trap cleanup EXIT
 
 PASS_COUNT=0
 FAIL_COUNT=0
 LAST_BODY=""
+
+db_query() {
+    local sql="$1"
+    docker exec -i "$MYSQL_CONTAINER" sh -c \
+        'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -u "$MYSQL_USER" -BN "$1"' \
+        -- "$DB_NAME" <<< "$sql" | tr -d '\r'
+}
+
+json_int() {
+    local body="$1"
+    local key="$2"
+    printf '%s' "$body" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p" | head -n 1
+}
+
+json_str() {
+    local body="$1"
+    local key="$2"
+    if printf '%s' "$body" | grep -qE "\"${key}\"[[:space:]]*:[[:space:]]*null"; then
+        printf ''
+        return 0
+    fi
+    printf '%s' "$body" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n 1
+}
+
+pass() {
+    echo "[PASS] $1"
+    PASS_COUNT=$((PASS_COUNT + 1))
+}
+
+fail() {
+    echo "[FAIL] $1"
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+}
+
+assert_eq() {
+    local label="$1"
+    local actual="$2"
+    local expected="$3"
+    if [[ "$actual" == "$expected" ]]; then
+        pass "${label} (value=${actual})"
+    else
+        fail "${label} (expected=${expected}, actual=${actual})"
+    fi
+}
+
+assert_ne() {
+    local label="$1"
+    local actual="$2"
+    local unexpected="$3"
+    if [[ -n "$actual" && "$actual" != "$unexpected" ]]; then
+        pass "${label} (value=${actual})"
+    else
+        fail "${label} (must not equal ${unexpected}, actual=${actual})"
+    fi
+}
+
+assert_gt() {
+    local label="$1"
+    local left="$2"
+    local right="$3"
+    if [[ "$left" =~ ^[0-9]+$ && "$right" =~ ^[0-9]+$ && "$left" -gt "$right" ]]; then
+        pass "${label} (${left} > ${right})"
+    else
+        fail "${label} (expected ${left} > ${right})"
+    fi
+}
+
+assert_non_empty() {
+    local label="$1"
+    local actual="$2"
+    if [[ -n "$actual" ]]; then
+        pass "${label} (value=${actual})"
+    else
+        fail "${label} (expected non-empty value)"
+    fi
+}
+
+assert_contains() {
+    local label="$1"
+    local haystack="$2"
+    local needle="$3"
+    if [[ "$haystack" == *"$needle"* ]]; then
+        pass "${label}"
+    else
+        fail "${label} (missing '${needle}' in '${haystack}')"
+    fi
+}
+
+assert_not_contains() {
+    local label="$1"
+    local haystack="$2"
+    local needle="$3"
+    if [[ "$haystack" != *"$needle"* ]]; then
+        pass "${label}"
+    else
+        fail "${label} (unexpected '${needle}' in '${haystack}')"
+    fi
+}
 
 request() {
     local label="$1"
@@ -67,6 +182,7 @@ request() {
     local path="$4"
     local cookie_file="$5"
     local body="${6:-}"
+    local expected_code="${7:-}"
 
     local -a curl_args=(-sS -o "$RESP_BODY" -w "%{http_code}" -X "$method")
     if [[ -n "$cookie_file" ]]; then
@@ -84,98 +200,279 @@ request() {
     fi
     LAST_BODY="$(cat "$RESP_BODY")"
 
-    if [[ "$status" == "$expected_status" ]]; then
-        echo "[PASS] ${label} | HTTP ${status} (expected ${expected_status})"
-        PASS_COUNT=$((PASS_COUNT + 1))
+    if [[ "$status" != "$expected_status" ]]; then
+        fail "${label} | HTTP ${status} (expected ${expected_status})"
+    elif [[ -n "$expected_code" ]]; then
+        local actual_code
+        actual_code="$(json_str "$LAST_BODY" "code")"
+        if [[ "$actual_code" == "$expected_code" ]]; then
+            pass "${label} | HTTP ${status}, code=${actual_code}"
+        else
+            fail "${label} | HTTP ${status}, code=${actual_code} (expected code=${expected_code})"
+        fi
     else
-        echo "[FAIL] ${label} | HTTP ${status} (expected ${expected_status})"
-        FAIL_COUNT=$((FAIL_COUNT + 1))
+        pass "${label} | HTTP ${status}"
     fi
+
     if [[ -n "$LAST_BODY" ]]; then
         echo "       body: ${LAST_BODY}"
     fi
 }
 
+if [[ "$ISOLATE_USERS" == "true" ]]; then
+    command -v docker >/dev/null || { echo "오류: --isolate 옵션에는 docker CLI가 필요합니다." >&2; exit 1; }
+    RUN_TAG="$(date +%s)_$$"
+    ISO_1="v2_1_${RUN_TAG}"
+    ISO_2="v2_2_${RUN_TAG}"
+    ISO_SQL="
+INSERT INTO member (id_name, name, email, password_hash, role, created_date, updated_date)
+SELECT CONCAT('v2_', t.n, '_${RUN_TAG}'),
+       CONCAT('2차통합고객', t.n),
+       CONCAT('v2_', t.n, '_${RUN_TAG}@example.com'),
+       m.password_hash,
+       'CUSTOMER',
+       UTC_TIMESTAMP(6),
+       UTC_TIMESTAMP(6)
+FROM member m
+JOIN (SELECT 1 AS n UNION ALL SELECT 2) t
+WHERE m.id_name = 'demo_customer' AND m.role = 'CUSTOMER' AND m.password_hash LIKE '\$2%';
+SELECT COUNT(*) FROM member WHERE id_name IN ('${ISO_1}', '${ISO_2}');"
+    CREATED_COUNT="$(db_query "$ISO_SQL" | tail -n 1)"
+    if [[ "$CREATED_COUNT" != "2" ]]; then
+        echo "오류: 임시 테스트 회원 생성 실패 (created=${CREATED_COUNT}). demo_customer 시드를 확인하세요." >&2
+        exit 1
+    fi
+    CUSTOMER1_ID="$ISO_1"
+    CUSTOMER2_ID="$ISO_2"
+    CUSTOMER2_PW="$CUSTOMER1_PW"
+    echo "[INFO] 격리 테스트 회원 생성: ${CUSTOMER1_ID}, ${CUSTOMER2_ID}"
+fi
+
+if [[ "$VERIFY_DB" == "true" ]]; then
+    command -v docker >/dev/null || { echo "오류: --verify-db 옵션에는 docker CLI가 필요합니다." >&2; exit 1; }
+fi
+
+get_stock() {
+    db_query "SELECT quantity FROM stock WHERE product_id = ${PRODUCT_ID};"
+}
+
+get_order_count() {
+    local id_name="$1"
+    db_query "SELECT COUNT(*) FROM orders o JOIN member m ON m.id = o.member_id WHERE m.id_name = '${id_name}';"
+}
+
+get_latest_ticket_status() {
+    local id_name="$1"
+    db_query "SELECT t.status FROM entry_ticket t JOIN member m ON m.id = t.member_id WHERE m.id_name = '${id_name}' AND t.popup_id = ${POPUP_ID} ORDER BY t.id DESC LIMIT 1;"
+}
+
 ORDER_BODY_1="{\"popupId\":${POPUP_ID},\"idempotencyKey\":\"${IDEMPOTENCY_KEY}\",\"address\":\"서울시 강남구 테헤란로 1\",\"items\":[{\"productId\":${PRODUCT_ID},\"quantity\":1}]}"
 ORDER_BODY_CONFLICT="{\"popupId\":${POPUP_ID},\"idempotencyKey\":\"${IDEMPOTENCY_KEY}\",\"address\":\"서울시 강남구 테헤란로 1\",\"items\":[{\"productId\":${PRODUCT_ID},\"quantity\":2}]}"
+ORDER_BODY_NEW="{\"popupId\":${POPUP_ID},\"idempotencyKey\":\"${IDEMPOTENCY_KEY_NEW}\",\"address\":\"서울시 강남구 테헤란로 1\",\"items\":[{\"productId\":${PRODUCT_ID},\"quantity\":1}]}"
 ORDER_BODY_OVER="{\"popupId\":${POPUP_ID},\"idempotencyKey\":\"${IDEMPOTENCY_KEY_OVER}\",\"address\":\"서울시 강남구 테헤란로 1\",\"items\":[{\"productId\":${PRODUCT_ID},\"quantity\":99}]}"
 
 echo "============================================================"
 echo "PopupDrop 2차 최종 통합 테스트 시작 (${BASE_URL}, popupId=${POPUP_ID}, productId=${PRODUCT_ID})"
-echo "idempotencyKey=${IDEMPOTENCY_KEY}, extended=${RUN_EXTENDED}, check404=${CHECK_404}"
+echo "customer1=${CUSTOMER1_ID}, customer2=${CUSTOMER2_ID}, idempotencyKey=${IDEMPOTENCY_KEY}"
+echo "extended=${RUN_EXTENDED}, checkPr50=${CHECK_PR50}, isolate=${ISOLATE_USERS}, verifyDb=${VERIFY_DB}"
 echo "============================================================"
 
 echo ""
 echo "=== [시나리오 1] 비로그인 요청 차단 확인 (401 C002) ==="
-request "1-1. 비로그인 대기 등록 차단" "401" "POST" "/api/popups/${POPUP_ID}/queue" ""
-request "1-2. 비로그인 상품 조회 차단" "401" "GET" "/api/popups/${POPUP_ID}/products" ""
-request "1-3. 비로그인 구매 요청 차단" "401" "POST" "/api/orders" "" "$ORDER_BODY_1"
-request "1-4. 비로그인 주문 목록 조회 차단" "401" "GET" "/api/orders" ""
-request "1-5. 비로그인 주문 상세 조회 차단" "401" "GET" "/api/orders/1" ""
+request "1-1. 비로그인 대기 등록 차단" "401" "POST" "/api/popups/${POPUP_ID}/queue" "" "" "C002"
+request "1-2. 비로그인 대기 상태 폴링 차단" "401" "GET" "/api/popups/${POPUP_ID}/queue/status" "" "" "C002"
+request "1-3. 비로그인 퇴장 차단" "401" "POST" "/api/popups/${POPUP_ID}/queue/exit" "" "" "C002"
+request "1-4. 비로그인 상품 조회 차단" "401" "GET" "/api/popups/${POPUP_ID}/products" "" "" "C002"
+request "1-5. 비로그인 구매 요청 차단" "401" "POST" "/api/orders" "" "$ORDER_BODY_1" "C002"
+request "1-6. 비로그인 주문 목록 조회 차단" "401" "GET" "/api/orders" "" "" "C002"
+request "1-7. 비로그인 주문 상세 조회 차단" "401" "GET" "/api/orders/1" "" "" "C002"
 
 echo ""
-echo "=== [시나리오 2] 고객 1 로그인 & 미입장 우회 차단 ==="
+echo "=== [시나리오 2] 잘못된 로그인 & 고객 1 미입장 우회 차단 ==="
+request "2-0a. 잘못된 비밀번호 로그인 차단" "401" "POST" "/api/auth/login" "$COOKIE_BAD" "{\"idName\":\"${CUSTOMER1_ID}\",\"password\":\"wrong-password\"}" "C002"
+request "2-0b. 잘못된 로그인 후 보호 API 접근 차단" "401" "GET" "/api/orders" "$COOKIE_BAD" "" "C002"
 request "2-1. 고객 1 로그인" "204" "POST" "/api/auth/login" "$COOKIE_1" "{\"idName\":\"${CUSTOMER1_ID}\",\"password\":\"${CUSTOMER1_PW}\"}"
-request "2-2. 미입장 상품 목록 조회 차단" "404" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_1"
-request "2-3. 미입장 구매 API 직접 호출 차단" "404" "POST" "/api/orders" "$COOKIE_1" "$ORDER_BODY_1"
+request "2-2. 미입장 상품 목록 조회 차단" "404" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_1" "" "E001"
+request "2-3. 미입장 구매 API 직접 호출 차단" "404" "POST" "/api/orders" "$COOKIE_1" "$ORDER_BODY_1" "E001"
 request "2-4. 미입장 상태 본인 주문 목록 조회 허용" "200" "GET" "/api/orders" "$COOKIE_1"
+assert_eq "2-4b. 미입장 본인 주문 목록 빈 배열" "$LAST_BODY" "[]"
 
 echo ""
-echo "=== [시나리오 3] 메인 해피패스 (입장 -> 폴링 -> 상품 조회 -> 즉시 구매) ==="
+echo "=== [시나리오 3] 메인 해피패스 (입장 · 중복 입장 불변 · WAITING 차단 · 구매) ==="
+request "3-1. 고객 1 입장 대기 등록 (ACTIVE)" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_1"
+TICKET1_ID="$(json_int "$LAST_BODY" "id")"
+TICKET1_NUM="$(json_int "$LAST_BODY" "number")"
+TICKET1_EXP="$(json_str "$LAST_BODY" "expiresAt")"
+TICKET1_EXP_PREFIX="${TICKET1_EXP:0:19}"
+assert_eq "3-1b. 고객 1 상태 ACTIVE" "$(json_str "$LAST_BODY" "status")" "ACTIVE"
+assert_non_empty "3-1c. 고객 1 expiresAt 존재" "$TICKET1_EXP"
+
+request "3-1d. 고객 1 ACTIVE 중복 입장 등록" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_1"
+assert_eq "3-1e. 중복 입장 티켓 ID 유지" "$(json_int "$LAST_BODY" "id")" "$TICKET1_ID"
+assert_eq "3-1f. 중복 입장 순번 유지" "$(json_int "$LAST_BODY" "number")" "$TICKET1_NUM"
+assert_eq "3-1g. 중복 입장 상태 ACTIVE 유지" "$(json_str "$LAST_BODY" "status")" "ACTIVE"
+DUP_EXP="$(json_str "$LAST_BODY" "expiresAt")"
+assert_eq "3-1h. 중복 입장 만료 시각 유지" "${DUP_EXP:0:19}" "$TICKET1_EXP_PREFIX"
+
 if [[ "$RUN_EXTENDED" == "true" ]]; then
     echo ">>> [확장 6 사전단계] 고객 1 ACTIVE 상태에서 고객 2 WAITING 진입 (max-capacity=1 전제)"
-    request "3-1. 고객 1 입장 대기 등록 (ACTIVE 기대)" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_1"
     request "6-1. 고객 2 로그인" "204" "POST" "/api/auth/login" "$COOKIE_2" "{\"idName\":\"${CUSTOMER2_ID}\",\"password\":\"${CUSTOMER2_PW}\"}"
-    request "6-2. 고객 2 대기 등록 (WAITING 기대)" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_2"
-    request "6-3. 고객 2 대기 중 상품 조회 차단" "403" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_2"
+    request "6-2. 고객 2 대기 등록 (WAITING)" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_2"
+    TICKET2_ID="$(json_int "$LAST_BODY" "id")"
+    TICKET2_NUM="$(json_int "$LAST_BODY" "number")"
+    assert_eq "6-2b. 고객 2 상태 WAITING" "$(json_str "$LAST_BODY" "status")" "WAITING"
+    assert_eq "6-2c. 고객 2 앞 대기자 수 0" "$(json_int "$LAST_BODY" "peopleAhead")" "0"
+    assert_eq "6-2d. 고객 2 WAITING expiresAt null" "$(json_str "$LAST_BODY" "expiresAt")" ""
+
+    request "6-2e. 고객 2 WAITING 중복 대기 등록" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_2"
+    assert_eq "6-2f. 중복 대기 티켓 ID 유지" "$(json_int "$LAST_BODY" "id")" "$TICKET2_ID"
+    assert_eq "6-2g. 중복 대기 순번 유지" "$(json_int "$LAST_BODY" "number")" "$TICKET2_NUM"
+    assert_eq "6-2h. 중복 대기 상태 WAITING 유지" "$(json_str "$LAST_BODY" "status")" "WAITING"
+
+    request "6-3a. 고객 2 대기 중 상품 조회 차단" "403" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_2" "" "E002"
+    request "6-3b. 고객 2 대기 중 구매 API 직접 호출 차단" "403" "POST" "/api/orders" "$COOKIE_2" "$ORDER_BODY_1" "E002"
+    request "6-3c. 고객 2 대기 중 자발적 퇴장 차단" "403" "POST" "/api/popups/${POPUP_ID}/queue/exit" "$COOKIE_2" "" "E002"
 else
-    request "3-1. 고객 1 입장 대기 등록 (ACTIVE 기대)" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_1"
     request "5-0. 고객 2 로그인 (IDOR 확인용)" "204" "POST" "/api/auth/login" "$COOKIE_2" "{\"idName\":\"${CUSTOMER2_ID}\",\"password\":\"${CUSTOMER2_PW}\"}"
 fi
 
-request "3-2. 고객 1 입장 상태 폴링 조회" "200" "GET" "/api/popups/${POPUP_ID}/queue/status" "$COOKIE_1"
-request "3-3. 고객 1 상품 목록 조회" "200" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_1"
-request "3-4. 고객 1 모의 즉시 구매 (재고 차감 + 스냅샷 + EXITED)" "200" "POST" "/api/orders" "$COOKIE_1" "$ORDER_BODY_1"
+request "3-2. 고객 1 반복 폴링 조회" "200" "GET" "/api/popups/${POPUP_ID}/queue/status" "$COOKIE_1"
+POLL_EXP="$(json_str "$LAST_BODY" "expiresAt")"
+assert_eq "3-2b. 폴링 티켓 ID 유지" "$(json_int "$LAST_BODY" "id")" "$TICKET1_ID"
+assert_eq "3-2c. 폴링 상태 ACTIVE 유지" "$(json_str "$LAST_BODY" "status")" "ACTIVE"
+assert_eq "3-2d. 폴링 만료 시각 유지" "${POLL_EXP:0:19}" "$TICKET1_EXP_PREFIX"
 
-CREATED_ORDER_ID="$(printf '%s' "$LAST_BODY" | sed -n 's/.*"orderId"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')"
+request "3-3. 고객 1 상품 목록 조회" "200" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_1"
+assert_contains "3-3b. 상품 목록에 productId=${PRODUCT_ID} 포함" "$LAST_BODY" "\"id\":${PRODUCT_ID}"
+
+if [[ "$VERIFY_DB" == "true" ]]; then
+    STOCK_BEFORE="$(get_stock)"
+    ORDERS1_BEFORE="$(get_order_count "$CUSTOMER1_ID")"
+fi
+
+request "3-4. 고객 1 모의 즉시 구매" "200" "POST" "/api/orders" "$COOKIE_1" "$ORDER_BODY_1"
+CREATED_ORDER_ID="$(json_int "$LAST_BODY" "orderId")"
+assert_non_empty "3-4b. orderId 반환 확인" "$CREATED_ORDER_ID"
+assert_eq "3-4c. totalPrice 일치 확인" "$(json_int "$LAST_BODY" "totalPrice")" "$PRODUCT_PRICE"
+
+if [[ "$VERIFY_DB" == "true" ]]; then
+    assert_eq "3-4d. [DB] 구매 직후 재고 1 감소" "$(get_stock)" "$((STOCK_BEFORE - 1))"
+    assert_eq "3-4e. [DB] 구매 직후 고객 1 주문 1건 증가" "$(get_order_count "$CUSTOMER1_ID")" "$((ORDERS1_BEFORE + 1))"
+    assert_eq "3-4f. [DB] 구매 직후 고객 1 입장권 EXITED" "$(get_latest_ticket_status "$CUSTOMER1_ID")" "EXITED"
+fi
 
 echo ""
-echo "=== [시나리오 4] 구매 직후 재조회 차단 & 멱등성 재시도/충돌 ==="
-request "4-1. 구매 직후 고객 1 상품 조회 재호출 차단" "403" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_1"
-request "4-2. 동일 idempotencyKey 재전송 (기존 주문 200 반환)" "200" "POST" "/api/orders" "$COOKIE_1" "$ORDER_BODY_1"
-request "4-3. 동일 idempotencyKey + 다른 수량 요청 충돌" "409" "POST" "/api/orders" "$COOKIE_1" "$ORDER_BODY_CONFLICT"
+echo "=== [시나리오 4] 구매 직후 재조회/재퇴장 차단 & 멱등성 재시도/충돌 ==="
+request "4-1. 구매 직후 고객 1 상품 조회 재호출 차단" "403" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_1" "" "E002"
+request "4-1b. 구매 직후 EXITED 상태 재퇴장 차단" "403" "POST" "/api/popups/${POPUP_ID}/queue/exit" "$COOKIE_1" "" "E002"
+request "4-2. 동일 idempotencyKey 재전송 (기존 주문 반환)" "200" "POST" "/api/orders" "$COOKIE_1" "$ORDER_BODY_1"
+assert_eq "4-2b. 멱등 재전송 orderId 동일" "$(json_int "$LAST_BODY" "orderId")" "$CREATED_ORDER_ID"
+assert_eq "4-2c. 멱등 재전송 totalPrice 동일" "$(json_int "$LAST_BODY" "totalPrice")" "$PRODUCT_PRICE"
+
+if [[ "$VERIFY_DB" == "true" ]]; then
+    assert_eq "4-2d. [DB] 멱등 재전송 후 재고 변동 없음" "$(get_stock)" "$((STOCK_BEFORE - 1))"
+    assert_eq "4-2e. [DB] 멱등 재전송 후 주문 건수 변동 없음" "$(get_order_count "$CUSTOMER1_ID")" "$((ORDERS1_BEFORE + 1))"
+fi
+
+request "4-3. 동일 idempotencyKey + 다른 수량 요청 충돌" "409" "POST" "/api/orders" "$COOKIE_1" "$ORDER_BODY_CONFLICT" "C005"
+request "4-4. 구매 직후 새 idempotencyKey 재구매 차단" "403" "POST" "/api/orders" "$COOKIE_1" "$ORDER_BODY_NEW" "E002"
 
 echo ""
 echo "=== [시나리오 5] 본인 주문 스냅샷 조회 & 타인 IDOR 차단 (#48) ==="
 request "5-1. 고객 1 본인 주문 목록 조회" "200" "GET" "/api/orders" "$COOKIE_1"
+assert_contains "5-1b. 고객 1 목록에 본인 orderId 포함" "$LAST_BODY" "\"orderId\":${CREATED_ORDER_ID}"
+
 if [[ -n "$CREATED_ORDER_ID" ]]; then
     request "5-2. 고객 1 본인 주문 상세 스냅샷 조회 (orderId=${CREATED_ORDER_ID})" "200" "GET" "/api/orders/${CREATED_ORDER_ID}" "$COOKIE_1"
-    request "5-3. 존재하지 않는 주문 상세 조회 차단" "404" "GET" "/api/orders/999999" "$COOKIE_1"
-    request "5-4. 고객 2가 고객 1 주문 상세 접근 시도 (IDOR 403 차단)" "403" "GET" "/api/orders/${CREATED_ORDER_ID}" "$COOKIE_2"
+    assert_eq "5-2b. 주문 상세 orderId 일치" "$(json_int "$LAST_BODY" "orderId")" "$CREATED_ORDER_ID"
+    assert_eq "5-2c. 주문 상세 state CONFIRMED" "$(json_str "$LAST_BODY" "state")" "CONFIRMED"
+    assert_eq "5-2d. 주문 상세 totalPrice 일치" "$(json_int "$LAST_BODY" "totalPrice")" "$PRODUCT_PRICE"
+    assert_contains "5-2e. 주문 상세 productId 포함" "$LAST_BODY" "\"productId\":${PRODUCT_ID}"
+    assert_contains "5-2f. 주문 상세 quantity=1 포함" "$LAST_BODY" "\"quantity\":1"
+
+    request "5-3. 존재하지 않는 주문 상세 조회 차단" "404" "GET" "/api/orders/999999" "$COOKIE_1" "" "C004"
+    request "5-4. 고객 2가 고객 1 주문 상세 접근 시도 (IDOR 차단)" "403" "GET" "/api/orders/${CREATED_ORDER_ID}" "$COOKIE_2" "" "C003"
 else
-    echo "[FAIL] 5-2~5-4. orderId 추출 실패로 상세/IDOR 검증을 수행할 수 없습니다."
-    FAIL_COUNT=$((FAIL_COUNT + 1))
+    fail "5-2~5-4. orderId 추출 실패로 상세/IDOR 검증을 수행할 수 없습니다."
 fi
-request "5-5. 고객 2 본인 주문 목록 조회 (타인 주문 미노출 확인)" "200" "GET" "/api/orders" "$COOKIE_2"
+
+request "5-5. 고객 2 본인 주문 목록 조회 (타인 주문 미노출)" "200" "GET" "/api/orders" "$COOKIE_2"
+assert_eq "5-5b. 고객 2 주문 목록 빈 배열" "$LAST_BODY" "[]"
 
 if [[ "$RUN_EXTENDED" == "true" ]]; then
     echo ""
-    echo "=== [시나리오 6 - 확장] 고객 2 승격 & 재고 부족 롤백 ==="
-    request "6-4. 고객 2 폴링 조회 (고객 1 EXITED 후 ACTIVE 승격 기대)" "200" "GET" "/api/popups/${POPUP_ID}/queue/status" "$COOKIE_2"
+    echo "=== [시나리오 6 - 확장] 고객 2 승격 · 재고 부족 롤백 · 타인 동일 키 독립 주문 ==="
+    request "6-4. 고객 2 폴링 조회 (ACTIVE 승격)" "200" "GET" "/api/popups/${POPUP_ID}/queue/status" "$COOKIE_2"
+    TICKET2_PROMOTED_EXP="$(json_str "$LAST_BODY" "expiresAt")"
+    assert_eq "6-4b. 고객 2 상태 ACTIVE 승격 확인" "$(json_str "$LAST_BODY" "status")" "ACTIVE"
+    assert_non_empty "6-4c. 고객 2 승격 후 expiresAt 존재" "$TICKET2_PROMOTED_EXP"
+
     request "6-5. 고객 2 승격 후 상품 목록 조회" "200" "GET" "/api/popups/${POPUP_ID}/products" "$COOKIE_2"
-    request "6-6. 재고 초과 수량(99) 주문 거절 및 롤백" "409" "POST" "/api/orders" "$COOKIE_2" "$ORDER_BODY_OVER"
-    request "6-7. 고객 2 자발적 퇴장 (롤백 후 ACTIVE 유지 확인)" "204" "POST" "/api/popups/${POPUP_ID}/queue/exit" "$COOKIE_2"
+    assert_contains "6-5b. 고객 2 상품 목록에 productId=${PRODUCT_ID} 포함" "$LAST_BODY" "\"id\":${PRODUCT_ID}"
+
+    if [[ "$VERIFY_DB" == "true" ]]; then
+        STOCK_MID="$(get_stock)"
+        ORDERS2_BEFORE="$(get_order_count "$CUSTOMER2_ID")"
+    fi
+
+    request "6-6. 재고 초과 수량(99) 주문 거절 및 롤백" "409" "POST" "/api/orders" "$COOKIE_2" "$ORDER_BODY_OVER" "O001"
+    if [[ "$VERIFY_DB" == "true" ]]; then
+        assert_eq "6-6b. [DB] 롤백 후 재고 불변" "$(get_stock)" "$STOCK_MID"
+        assert_eq "6-6c. [DB] 롤백 후 고객 2 주문 건수 불변" "$(get_order_count "$CUSTOMER2_ID")" "$ORDERS2_BEFORE"
+        assert_eq "6-6d. [DB] 롤백 후 고객 2 ACTIVE 유지" "$(get_latest_ticket_status "$CUSTOMER2_ID")" "ACTIVE"
+    fi
+
+    request "6-7. 고객 2가 고객 1과 동일한 idempotencyKey로 정상 구매" "200" "POST" "/api/orders" "$COOKIE_2" "$ORDER_BODY_1"
+    ORDER2_ID="$(json_int "$LAST_BODY" "orderId")"
+    assert_ne "6-7b. 서로 다른 회원 동일 키 독립 orderId 생성" "$ORDER2_ID" "$CREATED_ORDER_ID"
+    assert_eq "6-7c. 고객 2 주문 totalPrice 일치" "$(json_int "$LAST_BODY" "totalPrice")" "$PRODUCT_PRICE"
+
+    if [[ "$VERIFY_DB" == "true" ]]; then
+        assert_eq "6-7d. [DB] 고객 2 구매 후 재고 1 감소" "$(get_stock)" "$((STOCK_MID - 1))"
+        assert_eq "6-7e. [DB] 고객 2 구매 후 주문 1건 증가" "$(get_order_count "$CUSTOMER2_ID")" "$((ORDERS2_BEFORE + 1))"
+        assert_eq "6-7f. [DB] 고객 2 구매 후 입장권 EXITED" "$(get_latest_ticket_status "$CUSTOMER2_ID")" "EXITED"
+    fi
+
+    request "6-8. 두 회원 모두 주문 보유 상태에서 고객 2 목록 조회" "200" "GET" "/api/orders" "$COOKIE_2"
+    assert_contains "6-8b. 고객 2 목록에 본인 orderId 포함" "$LAST_BODY" "\"orderId\":${ORDER2_ID}"
+    assert_not_contains "6-8c. 고객 2 목록에 고객 1 orderId 미포함" "$LAST_BODY" "\"orderId\":${CREATED_ORDER_ID}"
 fi
 
 echo ""
-echo "=== [시나리오 7] 공통 예외 & 로그아웃 ==="
-if [[ "$CHECK_404" == "true" ]]; then
-    request "7-1. 미등록 URL 요청 404 반환 (PR #50)" "404" "GET" "/api/not-found-check" ""
+echo "=== [시나리오 6B] 구매 완료 후 재입장 -> 이전 구매 키 멱등 재전송 -> 새 ACTIVE 유지 ==="
+request "6B-1. 고객 1 재입장 등록 (새 ACTIVE 티켓)" "200" "POST" "/api/popups/${POPUP_ID}/queue" "$COOKIE_1"
+TICKET1_RE_ID="$(json_int "$LAST_BODY" "id")"
+TICKET1_RE_NUM="$(json_int "$LAST_BODY" "number")"
+assert_eq "6B-1b. 재입장 상태 ACTIVE" "$(json_str "$LAST_BODY" "status")" "ACTIVE"
+assert_gt "6B-1c. 재입장 새 티켓 ID 발급" "$TICKET1_RE_ID" "$TICKET1_ID"
+assert_gt "6B-1d. 재입장 새 순번 발급" "$TICKET1_RE_NUM" "$TICKET1_NUM"
+
+request "6B-2. 새 ACTIVE 상태에서 이전 구매 키 재전송" "200" "POST" "/api/orders" "$COOKIE_1" "$ORDER_BODY_1"
+assert_eq "6B-2b. 이전 주문 ID 그대로 반환" "$(json_int "$LAST_BODY" "orderId")" "$CREATED_ORDER_ID"
+assert_eq "6B-2c. 이전 주문 금액 그대로 반환" "$(json_int "$LAST_BODY" "totalPrice")" "$PRODUCT_PRICE"
+
+request "6B-3. 멱등 재전송 후 새 입장권 상태 폴링" "200" "GET" "/api/popups/${POPUP_ID}/queue/status" "$COOKIE_1"
+assert_eq "6B-3b. 새 티켓 ID 유지" "$(json_int "$LAST_BODY" "id")" "$TICKET1_RE_ID"
+assert_eq "6B-3c. 새 입장권 ACTIVE 유지 (EXITED 전환 안 됨)" "$(json_str "$LAST_BODY" "status")" "ACTIVE"
+
+request "6B-4. 고객 1 새 입장권 자발적 퇴장" "204" "POST" "/api/popups/${POPUP_ID}/queue/exit" "$COOKIE_1"
+
+echo ""
+echo "=== [시나리오 7] 공통 예외 & 세션 무효화/로그아웃 ==="
+if [[ "$CHECK_PR50" == "true" ]]; then
+    request "7-1a. 미등록 URL 요청 404 반환 (PR #50)" "404" "GET" "/api/not-found-check" "" "" "C004"
+    request "7-1b. 잘못된 주문 ID 경로 변수 400 반환 (PR #50)" "400" "GET" "/api/orders/abc" "$COOKIE_1" "" "C001"
+    request "7-1c. 잘못된 팝업 ID 경로 변수 400 반환 (PR #50)" "400" "GET" "/api/popups/abc/queue/status" "$COOKIE_1" "" "C001"
 else
-    echo "[SKIP] 7-1. 미등록 URL 404 확인은 --check-404 옵션으로 실행하세요 (PR #50 포함 시)."
+    echo "[SKIP] 7-1. PR #50 공통 예외(404 C004 / 잘못된 경로 변수 400 C001) 확인은 --check-pr50 옵션으로 실행하세요."
 fi
-request "7-2. 고객 1 로그아웃" "204" "POST" "/api/auth/logout" "$COOKIE_1"
-request "7-3. 로그아웃 직후 본인 주문 목록 조회 차단" "401" "GET" "/api/orders" "$COOKIE_1"
+
+cp "$COOKIE_1" "$COOKIE_1_OLD"
+request "7-2a. 고객 1 재로그인 (세션 교체)" "204" "POST" "/api/auth/login" "$COOKIE_1" "{\"idName\":\"${CUSTOMER1_ID}\",\"password\":\"${CUSTOMER1_PW}\"}"
+request "7-2b. 재로그인 전 이전 세션 쿠키 무효화 확인" "401" "GET" "/api/orders" "$COOKIE_1_OLD" "" "C002"
+request "7-2c. 재로그인 후 새 세션 쿠키 정상 동작" "200" "GET" "/api/orders" "$COOKIE_1"
+request "7-3a. 고객 1 로그아웃" "204" "POST" "/api/auth/logout" "$COOKIE_1"
+request "7-3b. 로그아웃 직후 본인 주문 목록 조회 차단" "401" "GET" "/api/orders" "$COOKIE_1" "" "C002"
 
 # [트랙 B 추가 섹션 - 준범] 필요한 구매·재고 검증 요청을 여기에 추가하세요.
 # [트랙 C 추가 섹션 - 예원] 필요한 스냅샷·판매 종료 검증 요청을 여기에 추가하세요.

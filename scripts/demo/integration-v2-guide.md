@@ -38,16 +38,21 @@ docker exec -i popupdrop-mysql mysql --default-character-set=utf8mb4 -upopupdrop
   - `scripts/demo/integration-v2-test.http` 상단 변수(`@popupId`, `@productId`, 시연 비밀번호)를 실제 값에 맞춰 위에서부터 실행
   - 실제 시연 비밀번호는 커밋하지 않고 `http-client.private.env.json`으로 분리 권장
 - **Bash 쉘 스크립트 (자동 실행)**:
+  - HTTP 상태 코드뿐 아니라 응답 JSON 필드(`code`, `status`, `id`, `number`, `expiresAt`, `orderId`, `totalPrice`, 배열 포함/미포함)까지 엄격하게 검증합니다.
   ```bash
-  # 기본 시나리오 1~5 + 로그아웃
-  CUSTOMER1_PW='<시연비밀번호>' CUSTOMER2_PW='<시연비밀번호>' bash scripts/demo/integration-v2-test.sh
+  # 기본 시나리오 1~5 + 6B(재입장 멱등성) + 7(세션 무효화/로그아웃)
+  bash scripts/demo/integration-v2-test.sh
 
-  # 확장 시나리오 6 (max-capacity=1 대기·승격) 포함
-  CUSTOMER1_PW='<시연비밀번호>' CUSTOMER2_PW='<시연비밀번호>' bash scripts/demo/integration-v2-test.sh --extended
+  # 확장 시나리오 6 (max-capacity=1 대기·중복 대기·WAITING 차단·승격·롤백·타인 동일 키 독립 주문) 포함
+  bash scripts/demo/integration-v2-test.sh --extended
 
-  # PR #50(미등록 URL 404 처리) 포함 시
-  CUSTOMER1_PW='<시연비밀번호>' CUSTOMER2_PW='<시연비밀번호>' bash scripts/demo/integration-v2-test.sh --extended --check-404
+  # 반복 실행 안전 모드(--isolate: 임시 회원 2명 자동 생성) + DB 정합성 대조(--verify-db)
+  bash scripts/demo/integration-v2-test.sh --extended --isolate --verify-db
+
+  # PR #50(미등록 URL 404 C004 + 잘못된 경로 변수 400 C001) 포함 시
+  bash scripts/demo/integration-v2-test.sh --extended --isolate --verify-db --check-pr50
   ```
+  *(실행 시 `CUSTOMER1_PW` 환경변수가 없으면 숨김 입력 프롬프트로 안전하게 비밀번호를 입력받습니다. `CUSTOMER2_PW` 생략 시 동일 값을 사용합니다.)*
 - 실행 직후 `scripts/demo/verify.sql`로 DB 최종 상태(`stock`, `orders`, `order_items` 스냅샷, `entry_ticket`) 대조
 
 ### 5) 전체 자동 테스트 실행
@@ -61,13 +66,16 @@ docker exec -i popupdrop-mysql mysql --default-character-set=utf8mb4 -upopupdrop
 
 | 시나리오 | 검증 내용 | 기대 응답 | 담당 트랙 |
 | --- | --- | --- | --- |
-| **1. 비로그인 차단** | 쿠키 없이 대기 등록 · 상품 조회 · 구매 · 주문 목록 · 주문 상세 호출 | `401 (C002)` | 공통 · A · B · C |
-| **2. 로그인 & 미입장 우회 차단** | 고객 1 로그인(`204`) 후 미입장 상태로 상품 조회·구매 호출 / 본인 주문 목록 조회 허용 | `404 (E001)` / `200 OK` | A · B · C |
-| **3. 메인 해피패스** | 입장(`ACTIVE`) → 폴링 → 상품 조회 → 즉시 구매(재고 차감 · 스냅샷 · `EXITED`) | `200 OK` | A · B · C |
-| **4. 퇴장 후 차단 & 멱등성** | 구매 직후 상품 재조회 차단 · 동일 키 재요청 · 동일 키 다른 수량 충돌 · 새 키 재구매 차단 | `403 (E002)` / `200 OK` / `409 (C005)` / `403 (E002)` | A · B |
-| **5. 주문 스냅샷 조회 & IDOR (`#48`)** | 고객 1 본인 주문 목록·상세 스냅샷 조회 · 미존재 주문 조회 · **고객 2 타인 주문 접근 차단** · 고객 2 목록 미노출 | `200 OK` / `404 (C004)` / `403 (C003)` / `200 OK` | C · B |
-| **6. 정원 초과 & 승격 · 재고 부족 롤백 (`--extended`)** | `max-capacity=1` 기준 고객 2 `WAITING` → 상품 조회 차단 → 고객 1 퇴장 → 고객 2 폴링 승격(`ACTIVE`) → 재고 초과 주문(`99`) 롤백 | `403 (E002)` / `200 OK` / `409 (O001)` | A · B |
-| **7. 공통 예외 & 로그아웃 (`--check-404`)** | 미등록 URL `GET /api/not-found-check` (`#50` 반영 시) · 로그아웃 · 로그아웃 후 주문 조회 차단 | `404 (C004)` / `204` / `401 (C002)` | 공통 · C |
+| **1. 비로그인 차단** | 쿠키 없이 대기 등록 · 폴링 · 퇴장 · 상품 조회 · 구매 · 주문 목록 · 주문 상세 호출 | `401 (C002)` | 공통 · A · B · C |
+| **2. 잘못된 로그인 & 미입장 우회 차단** | 잘못된 비밀번호 로그인/보호 API 차단 · 고객 1 로그인(`204`) 후 미입장 상품/구매 호출 · 본인 주문 목록 허용(`[]`) | `401 (C002)` / `404 (E001)` / `200 []` | A · B · C |
+| **3. 메인 해피패스** | 입장(`ACTIVE`) → **중복 입장 불변** → 반복 폴링 만료 시각 불변 → 상품 조회 → 즉시 구매(재고 차감 · 스냅샷 · `EXITED`) | `200 OK` | A · B · C |
+| **4. 퇴장 후 차단 & 멱등성** | 구매 직후 상품 재조회/재퇴장 차단 · 동일 키 재요청(`orderId`·`totalPrice` 일치) · 동일 키 다른 수량 충돌 · **새 키 재구매 차단** | `403 (E002)` / `200 OK` / `409 (C005)` / `403 (E002)` | A · B |
+| **5. 주문 스냅샷 조회 & IDOR (`#48`)** | 고객 1 본인 주문 목록·상세 스냅샷 조회 · 미존재 주문 조회 · **고객 2 타인 주문 접근 차단** · 고객 2 목록 미노출(`[]`) | `200 OK` / `404 (C004)` / `403 (C003)` / `200 []` | C · B |
+| **6. 정원 초과 · 승격 · 롤백 · 동일 키 (`--extended`)** | `max-capacity=1` 기준 고객 2 `WAITING` → **중복 대기 불변** → 상품/구매/퇴장 차단 → 고객 2 승격(`ACTIVE`) → 재고 초과 롤백(`99`) → **서로 다른 회원 동일 키 독립 주문** | `403 (E002)` / `200 OK` / `409 (O001)` | A · B |
+| **6B. 재입장 후 이전 키 멱등 재전송** | 구매 완료 후 고객 1 재입장(새 티켓 `ACTIVE`) → 이전 `idempotencyKey` 재전송 → **기존 주문 반환 & 새 입장권 `ACTIVE` 유지** | `200 OK` | A · B |
+| **7. 공통 예외 & 세션 무효화 (`--check-pr50`)** | 미등록 URL(`404 C004`) · **잘못된 경로 변수(`400 C001`)** (`#50` 반영 시) · 재로그인 시 이전 쿠키 무효화 · 로그아웃 및 차단 | `404` / `400` / `204` / `401 (C002)` | 공통 · C |
+
+> `--isolate` 옵션으로 실행하면 매회 `demo_customer` 해시를 복사한 임시 테스트 회원 2명을 생성하므로 기존 시드 이력(`EXITED` 티켓)과 충돌하지 않고 반복 실행할 수 있습니다. `--verify-db` 옵션은 구매·멱등 재시도·롤백 직후 실제 MySQL `stock`, `orders`, `entry_ticket` 값을 대조합니다.
 
 ---
 
