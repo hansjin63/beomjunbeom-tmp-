@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -92,11 +93,16 @@ public class EntryServiceConcurrencyTest {
 					}
 				});
 			}
-			readyLatch.await(); //50개 스레드가 모두 준비될때까지 대기
+			assertThat(readyLatch.await(10, TimeUnit.SECONDS))
+				.as("모든 스레드가 시작 준비 상태에 도달해야 한다")
+				.isTrue();
 			startLatch.countDown(); //동시에 실행
-			doneLatch.await(); // 50개 스레드 모두 완료될때까지 대기
+			assertThat(doneLatch.await(30, TimeUnit.SECONDS))
+				.as("모든 스레드가 제한 시간 내에 완료되어야 한다")
+				.isTrue();
 		} finally {
-			executor.shutdown();
+			startLatch.countDown();
+			executor.shutdownNow();
 		}
 
 		assertThat(errors).isEmpty();
@@ -137,11 +143,16 @@ public class EntryServiceConcurrencyTest {
 					}
 				});
 			}
-			readyLatch.await();
+			assertThat(readyLatch.await(10, TimeUnit.SECONDS))
+				.as("모든 스레드가 시작 준비 상태에 도달해야 한다")
+				.isTrue();
 			startLatch.countDown();
-			doneLatch.await();
+			assertThat(doneLatch.await(30, TimeUnit.SECONDS))
+				.as("모든 스레드가 제한 시간 내에 완료되어야 한다")
+				.isTrue();
 		} finally {
-			executor.shutdown();
+			startLatch.countDown();
+			executor.shutdownNow();
 		}
 
 		assertThat(errors).isEmpty();
