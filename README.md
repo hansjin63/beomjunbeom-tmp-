@@ -123,11 +123,16 @@ docker compose ps
 
 ### 2) 애플리케이션 실행
 ```bash
-# macOS / Linux
+# macOS / Linux (기본 설정)
 ./gradlew bootRun
 
-# Windows PowerShell
+# Windows PowerShell (기본 설정)
 .\gradlew.bat bootRun
+
+# 9절의 19개 전체 검증(고객 2 대기·승격 포함) 재현 시 max-capacity=1로 실행
+./gradlew bootRun --args='--popupdrop.entry.max-capacity=1'
+# Windows PowerShell
+.\gradlew.bat bootRun --args='--popupdrop.entry.max-capacity=1'
 ```
 - Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 - 주요 설정 (`src/main/resources/application.yaml`): `popupdrop.entry.max-capacity: 10`, `popupdrop.entry.active-duration-minutes: 10`
@@ -139,8 +144,11 @@ docker compose ps
 # 시드 데이터 적재 (회원 2명, 판매 중 팝업, 상품, 초기 재고 10개)
 docker exec -i popupdrop-mysql mysql --default-character-set=utf8mb4 -upopupdrop -ppopupdrop1234 popupdrop < scripts/demo/seed.sql
 
-# 통합 시나리오 쉘 실행
+# 기본 시나리오 실행
 bash scripts/demo/integration-test.sh
+
+# 확장 시나리오 실행 (max-capacity=1 기동 시 9절의 19개 전체 검증 재현)
+bash scripts/demo/integration-test.sh --extended
 ```
 - IntelliJ HTTP Client용 시나리오: `scripts/demo/integration-test.http`, DB 검증 SQL: `scripts/demo/verify.sql`
 - 시연 계정 비밀번호 등 민감 정보는 커밋하지 않고 팀 내부 채널에서 별도로 관리합니다.
@@ -192,6 +200,10 @@ scripts/demo/        # 시드 SQL, 통합 시나리오(.http / .sh), DB 검증 S
   - 구매 직후 재조회 차단(`403 E002`), `EXITED` 상태 동일 키 재전송 `200 OK`(추가 차감 0), 키 충돌 `409 C005`
   - 구매 퇴장 후 고객 2 폴링 승격(`ACTIVE`) → 상품 조회 `200 OK` → 자발적 퇴장(`204`)
 
-### 추후 확장 (Stretch / 5~8주)
-- **기능 확장**: 주문 전체 취소 및 재고 복구(`#34`), DB 외래 키 제약 적용(`#29`), 5분 상품 선점(결제 vs 만료 경합), 다중 판매자(`SELLER`) 권한
+### 4주 MVP 잔여 작업 (Stretch · 12/16 일정 재조정)
+- 판매 중 주문 전체 취소 및 재고 복구 (`#34`)
+- 재고·주문 테이블 DB 외래 키 제약 적용 (`#29`)
+
+### 추후 확장 계획 (5~8주)
+- **기능 확장**: 5분 상품 선점(결제 vs 만료 경합), 다중 판매자(`SELLER`) 권한
 - **성능 · 운영 고도화**: `EntryTicket` 복합 인덱스 설계 및 `EXPLAIN ANALYZE` 튜닝, Flyway 스키마 관리(`ddl-auto: validate`), `Popup` 단일 행 락 경합 분리(구매 vs 폴링), RDB vs Redis Sorted Set 대기열 벤치마크, `Spring Session Redis` 스케일아웃
